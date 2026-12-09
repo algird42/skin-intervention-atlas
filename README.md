@@ -31,6 +31,8 @@ shiny::runApp("app")      # из корня репозитория
 | `celltype_log2fc.csv` | scRNA-seq GSE228421 (рисанкизумаб): парный псевдобалк по типам клеток модели (`cell_type_model`), `day3_vs_day0` и `day14_vs_day0`, только очаг. |
 | `scrna_lr_expression.csv` | GSE228421: средняя log-нормированная экспрессия и % экспрессирующих клеток для генов лигандов и рецепторов из `lr_pairs.csv`, по типу клетки и сроку (`LS_day0`, `LS_day3`, `LS_day14`, `NL_day0`). |
 | `celltype_abundance.csv` | GSE228421: число и доля клеток каждого типа на пациента и срок. |
+| `stimulation_log2fc.csv` | In vitro: ответ кератиноцитов (`KCb`) и фибробластов (`FIB`) на IL-17A, TNF, IL-17A+TNF, IL-22, IFNG, IFNA, IL-4, IL-13 против контроля той же культуры (GSE36287, GSE12109, GSE24767, GSE315599; `scripts/geo_stimulation.R`). |
+| `stimulation_studies.csv` | Источники стимуляций: клетки, стимулы, дозы, время, число повторов, платформа. |
 
 Источником правды служит `curation/build.py`: записи правятся там, а потом пересобираются командой `python curation/build.py data`.
 
@@ -60,6 +62,7 @@ Rscript scripts/scrna_pseudobulk_de.R                       # edgeR ~ patient + 
 ## Активность путей
 
 ```bash
+Rscript scripts/geo_stimulation.R   # in vitro стимуляции: limma / limma-voom, стимул против контроля, блок по донору
 Rscript scripts/pathway_activity.R   # нужны только dplyr и tidyr; веса CytoSig и PROGENy скачиваются в data/geo_cache
 ```
 Для каждого контраста (препарат × срок, а в scRNA ещё и тип клеток) генная статистика равна `sign(log2FC)·z(p)`. Активность источника — это t-значение наклона в регрессии `t_gene ~ weight_gene` (ULM, как в decoupleR). Используются сигнатуры ответа на цитокины CytoSig (43 цитокина) и пути PROGENy (14, топ-500 генов). Отрицательное значение значит, что гены, которые этот цитокин или путь обычно индуцирует, после лечения упали. p-значения не учитывают корреляцию генов, поэтому читать результат лучше как ранжирование. Результат лежит в `data/pathway_activity.csv`, в приложении это вкладка Pathways → Activity.

@@ -2,7 +2,8 @@
 #
 #   Rscript scripts/pathway_activity.R
 #
-# Input : data/geo_log2fc.csv (bulk, per drug x time) and data/celltype_log2fc.csv (scRNA pseudobulk, per cell type x time)
+# Input : data/geo_log2fc.csv (bulk, per drug x time), data/celltype_log2fc.csv (scRNA pseudobulk, per cell type x time)
+#         and data/stimulation_log2fc.csv (in vitro cytokine stimulation; level "stimulation", intervention_id = stimulus)
 # Output: data/pathway_activity.csv
 #
 # Per contrast, gene-level statistic t = sign(log2FC) * qnorm(p/2, lower = FALSE) (signed z of the paired test).
@@ -63,6 +64,8 @@ f1 <- file.path("data", "geo_log2fc.csv")
 if (file.exists(f1)) res$bulk <- run(read.csv(f1, stringsAsFactors = FALSE), "bulk") |> mutate(cell_type_model = "tissue")
 f2 <- file.path("data", "celltype_log2fc.csv")
 if (file.exists(f2)) res$sc <- run(read.csv(f2, stringsAsFactors = FALSE), "celltype")
+f3 <- file.path("data", "stimulation_log2fc.csv")   # in vitro stimulation (scripts/geo_stimulation.R)
+if (file.exists(f3)) res$stim <- run(read.csv(f3, stringsAsFactors = FALSE) |> mutate(intervention_id = stimulus), "stimulation")
 out <- bind_rows(res) |> group_by(level, resource) |> mutate(padj = p.adjust(pval, "BH")) |> ungroup() |>
   mutate(across(c(score, pval, padj), ~ signif(.x, 4))) |>
   select(level, resource, source, gse, intervention_id, cell_type_model, contrast, score, pval, padj, n_genes)
