@@ -25,7 +25,8 @@ ct_fc <- opt("celltype_log2fc.csv")          # pseudobulk log2FC per cell type
 ct_ab <- opt("celltype_abundance.csv")       # cell type fractions per patient x timepoint
 stim <- opt("stimulation_log2fc.csv")        # in vitro cytokine stimulation of keratinocytes / fibroblasts
 stim_st <- opt("stimulation_studies.csv")
-if (!is.null(stim)) stim <- stim |> mutate(cond = trimws(paste(stimulus, ifelse(is.na(time), "", time))))
+if (!is.null(stim)) stim <- stim |> mutate(cond = gsub(" +", " ", trimws(paste(stimulus, ifelse(is.na(dose), "", dose),
+                                                                                         ifelse(is.na(time), "", time)))))
 pa <- opt("pathway_activity.csv")            # CytoSig / PROGENy activity per contrast (scripts/pathway_activity.R)
 if (!is.null(pa)) pa <- pa |> mutate(label = sub("_vs_baseline|_vs_day0", "", contrast),
                                      wk = suppressWarnings(as.numeric(sub(".*(wk|day)([0-9]+).*", "\\2", label))) /
@@ -107,7 +108,7 @@ ui <- page_navbar(
       nav_panel("Activity (CytoSig / PROGENy)",
         layout_sidebar(
           sidebar = side(radioButtons("pa_res", "Signatures", c("Cytokine response (CytoSig)" = "CytoSig", "Signalling pathways (PROGENy)" = "PROGENy")),
-               radioButtons("pa_level", "Level", c("Whole biopsy (GEO)" = "bulk", "Cell types (scRNA)" = "celltype")),
+               radioButtons("pa_level", "Level", c("Whole biopsy (GEO)" = "bulk", "Cell types (scRNA)" = "celltype", "In vitro stimulation (positive control)" = "stimulation")),
                uiOutput("pa_src_ui"),
                conditionalPanel("input.pa_level == 'bulk'", checkboxInput("pa_biopsy", "Whole biopsies only (hide sorted T cells)", TRUE)),
                helpText("Activity = t-value of the footprint regression (ULM): negative means the genes a cytokine or pathway",
@@ -449,7 +450,7 @@ server <- function(input, output, session) {
   pa_sel <- reactive({
     validate(need(!is.null(pa), "No data/pathway_activity.csv yet: run Rscript scripts/pathway_activity.R"))
     d <- pa |> filter(resource == input$pa_res, level == input$pa_level, source %in% input$pa_src)
-    if (length(input$g_iv)) d <- filter(d, intervention_id %in% input$g_iv)
+    if (length(input$g_iv) && input$pa_level != "stimulation") d <- filter(d, intervention_id %in% input$g_iv)
     if (input$pa_level == "bulk" && isTRUE(input$pa_biopsy)) d <- filter(d, comp == "biopsy")
     d
   })
@@ -465,6 +466,10 @@ server <- function(input, output, session) {
     if (input$pa_level == "bulk") {
       ord <- d |> distinct(label, comp, wk) |> arrange(comp != "biopsy", comp, wk) |> pull(label) |> unique()
       p <- ggplot(d, aes(factor(label, levels = ord), source, fill = score)) + facet_grid(. ~ intervention_id, scales = "free_x", space = "free_x")
+    } else if (input$pa_level == "stimulation") {
+      d <- d |> mutate(col = paste(intervention_id, gse, sep = " | "))
+      d <- d |> group_by(source, cell_type_model, col) |> slice_max(abs(score), n = 1, with_ties = FALSE) |> ungroup()
+      p <- ggplot(d, aes(col, source, fill = score)) + facet_grid(. ~ cell_type_model, scales = "free_x", space = "free_x")
     } else {
       p <- ggplot(d, aes(cell_type_model, source, fill = score)) + facet_grid(. ~ paste(intervention_id, label), scales = "free_x", space = "free_x")
     }
