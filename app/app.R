@@ -23,6 +23,12 @@ opt <- function(f) if (file.exists(file.path(data_dir, f))) rd(f) else NULL
 sc_lr <- opt("scrna_lr_expression.csv")      # per cell type x timepoint expression of ligands/receptors (scRNA)
 ct_fc <- opt("celltype_log2fc.csv")          # pseudobulk log2FC per cell type
 ct_ab <- opt("celltype_abundance.csv")       # cell type fractions per patient x timepoint
+pa <- opt("pathway_activity.csv")            # CytoSig / PROGENy activity per contrast (scripts/pathway_activity.R)
+if (!is.null(pa)) pa <- pa |> mutate(label = sub("_vs_baseline|_vs_day0", "", contrast),
+                                     wk = suppressWarnings(as.numeric(sub(".*(wk|day)([0-9]+).*", "\\2", label))) /
+                                       ifelse(grepl("day", label), 7, 1),
+                                     comp = ifelse(grepl(" ", label), sub(" .*", "", label), "biopsy"))
+CYTO_DEFAULT <- c("IL17A", "IL22", "IL36", "TNFA", "IFNG", "IFN1", "IL13", "IL4", "IL1B", "IL6", "TGFB1")
 
 effects <- effects |>
   left_join(studies |> select(study_id, short), by = "study_id") |>
@@ -94,11 +100,24 @@ ui <- page_navbar(
       nav_panel("From scRNA", uiOutput("sc_ui")))),
   nav_panel("Cell types (scRNA)", uiOutput("ct_ui")),
   nav_panel("Pathways",
-    layout_sidebar(
-      side(checkboxInput("by_time", "Split by time", FALSE),
-           helpText("Score = mean direction (-1..+1) of the pathway genes reported in the literature; number = genes with data.",
-                    "Barrier genes are expected to rise when disease resolves.")),
-      card(plotOutput("pw_heat", height = "520px")), DTOutput("pw_tab"))),
+    navset_card_underline(
+      nav_panel("Activity (CytoSig / PROGENy)",
+        layout_sidebar(
+          side(radioButtons("pa_res", "Signatures", c("Cytokine response (CytoSig)" = "CytoSig", "Signalling pathways (PROGENy)" = "PROGENy")),
+               radioButtons("pa_level", "Level", c("Whole biopsy (GEO)" = "bulk", "Cell types (scRNA)" = "celltype")),
+               uiOutput("pa_src_ui"),
+               conditionalPanel("input.pa_level == 'bulk'", checkboxInput("pa_biopsy", "Whole biopsies only (hide sorted T cells)", TRUE)),
+               helpText("Activity = t-value of the footprint regression (ULM): negative means the genes a cytokine or pathway",
+                        "normally induces went down after treatment. Treat it as a ranking: p-values ignore gene-gene correlation.",
+                        "Computed by scripts/pathway_activity.R.")),
+          card(plotOutput("pa_heat", height = "520px")),
+          conditionalPanel("input.pa_level == 'bulk'", card(card_header("Over time"), plotOutput("pa_line", height = "380px"))))),
+      nav_panel("Literature vote",
+        layout_sidebar(
+          side(checkboxInput("by_time", "Split by time", FALSE),
+               helpText("Score = mean direction (-1..+1) of the pathway genes reported in the literature; number = genes with data.",
+                        "Coarse: use it only for drugs without transcriptome data.")),
+          card(plotOutput("pw_heat", height = "520px")), DTOutput("pw_tab"))))),
   nav_panel("Volcano (GEO)", uiOutput("geo_ui")),
   nav_panel("Sources",
     card(card_header("Interventions"), DTOutput("iv_tab")),
@@ -232,8 +251,8 @@ server <- function(input, output, session) {
       geom_point(data = nodes, aes(x, y, fill = a), shape = 21, size = 17, colour = "grey30") +
       geom_text(data = nodes, aes(x, y, label = cell), size = 3.6, fontface = "bold") +
       scale_colour_manual(values = STATUS_COL, drop = FALSE, name = "Interaction") +
-      scale_fill_gradient2(low = "#2166ac", mid = "white", high = "#b2182b", limits = c(-1, 1), na.value = "white",
-                           name = "Cell abundance") +
+      scale_fill_gradient2(low = "#2166ac", mid = "white", high = "#b2182b", limits = c(-1, 1), na.value = "#d9d9d9",
+                           name = "Cell abundance\n(grey = no data)") +
       coord_equal(xlim = c(-0.3, 6.5), ylim = c(-0.2, 5.6)) + theme_void(base_size = 13) +
       theme(legend.position = "right")
   })
@@ -311,7 +330,7 @@ server <- function(input, output, session) {
       scale_colour_gradient2(low = "#2166ac", mid = "grey85", high = "#b2182b", limits = c(-lim, lim), oob = scales::squish,
                              name = "log2 change\nof LR score") +
       scale_linewidth(range = c(.4, 2.6), name = "LR score") +
-      scale_fill_gradient2(low = "#2166ac", mid = "white", high = "#b2182b", na.value = "white", name = "log2 change\nof cell fraction") +
+      scale_fill_gradient2(low = "#2166ac", mid = "white", high = "#b2182b", na.value = "#d9d9d9", name = "log2 change\nof cell fraction\n(grey = no data)") +
       coord_equal(xlim = c(-0.3, 6.5), ylim = c(-0.2, 5.6)) + theme_void(base_size = 13)
   })
   output$sc_tab <- renderDT({
@@ -351,6 +370,48 @@ server <- function(input, output, session) {
       geom_point(position = position_jitter(width = .12, height = 0), size = 1.4, alpha = .7) +
       facet_wrap(~ cell_type_model, scales = "free_y", nrow = 2) + labs(x = NULL, y = "fraction of cells") +
       theme_minimal(base_size = 12) + theme(axis.text.x = element_text(angle = 35, hjust = 1))
+  })
+
+  # ---------------- pathway activity
+  output$pa_src_ui <- renderUI({
+    req(pa)
+    ch <- sort(unique(pa$source[pa$resource == input$pa_res]))
+    sel <- if (input$pa_res == "CytoSig") intersect(CYTO_DEFAULT, ch) else ch
+    selectizeInput("pa_src", "Show", ch, sel, multiple = TRUE)
+  })
+  pa_sel <- reactive({
+    validate(need(!is.null(pa), "No data/pathway_activity.csv yet: run Rscript scripts/pathway_activity.R"))
+    d <- pa |> filter(resource == input$pa_res, level == input$pa_level, source %in% input$pa_src)
+    if (length(input$g_iv)) d <- filter(d, intervention_id %in% input$g_iv)
+    if (input$pa_level == "bulk" && isTRUE(input$pa_biopsy)) d <- filter(d, comp == "biopsy")
+    d
+  })
+  pa_fill <- function(d) {
+    lim <- min(20, max(2, quantile(abs(d$score), .95, na.rm = TRUE)))
+    scale_fill_gradient2(low = "#2166ac", mid = "#f7f7f7", high = "#b2182b", limits = c(-lim, lim), oob = scales::squish,
+                         name = "activity\n(after vs before)")
+  }
+  output$pa_heat <- renderPlot({
+    d <- pa_sel()
+    validate(need(nrow(d) > 0, "No activity for this selection (check the drugs in the main panel)."))
+    star <- geom_text(aes(label = ifelse(padj < .05, "*", "")), vjust = .75)
+    if (input$pa_level == "bulk") {
+      ord <- d |> distinct(label, comp, wk) |> arrange(comp != "biopsy", comp, wk) |> pull(label) |> unique()
+      p <- ggplot(d, aes(factor(label, levels = ord), source, fill = score)) + facet_grid(. ~ intervention_id, scales = "free_x", space = "free_x")
+    } else {
+      p <- ggplot(d, aes(cell_type_model, source, fill = score)) + facet_grid(. ~ paste(intervention_id, label), scales = "free_x", space = "free_x")
+    }
+    p + geom_tile(colour = "white") + star + pa_fill(d) + labs(x = NULL, y = NULL) + theme_minimal(base_size = 12) +
+      theme(axis.text.x = element_text(angle = 40, hjust = 1), panel.grid = element_blank(), strip.text = element_text(face = "bold"))
+  })
+  output$pa_line <- renderPlot({
+    d <- pa_sel() |> filter(comp == "biopsy", !is.na(wk))
+    validate(need(nrow(d) > 0, "No whole-biopsy time courses for this selection."))
+    d <- bind_rows(d, d |> distinct(source, intervention_id) |> mutate(wk = 0, score = 0))
+    ggplot(d, aes(wk, score, colour = intervention_id)) + geom_hline(yintercept = 0, colour = "grey60") +
+      geom_line(linewidth = .9) + geom_point(size = 2) + facet_wrap(~ source, nrow = 2) +
+      scale_x_continuous(breaks = c(0, 1, 2, 4, 6, 12)) + labs(x = "weeks after start", y = "activity", colour = NULL) +
+      theme_minimal(base_size = 12) + theme(legend.position = "bottom")
   })
 
   # ---------------- pathways
