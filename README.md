@@ -6,11 +6,11 @@ Diseases covered: psoriasis, generalized pustular psoriasis, atopic dermatitis a
 
 ## Run
 
-Online: see the Hugging Face Space linked in the repository's About section (it may take a minute to wake up).
+Online: on Posit Connect Cloud, linked in the repository's About section (link added once published; deployed from `app.R` + `manifest.json` at the repository root).
 
 ```r
-install.packages(c("shiny", "bslib", "dplyr", "tidyr", "ggplot2", "DT"))
-shiny::runApp("app")      # from the repository root
+install.packages(c("shiny", "bslib", "dplyr", "tidyr", "ggplot2", "DT", "scales"))
+shiny::runApp()           # from the repository root (or shiny::runApp("app"))
 ```
 
 The left sidebar holds the shared settings (disease, interventions, cell-type filters). Each tab adds its own options.
@@ -25,7 +25,7 @@ The left sidebar holds the shared settings (disease, interventions, cell-type fi
 | **Volcano (GEO)** | Volcano plots per dataset and contrast. |
 | **Sources** | Interventions and studies with links. |
 
-To deploy your own copy on Hugging Face Spaces, create a Docker Space and upload the two files from `deploy/huggingface/`.
+After changing the app's package dependencies, regenerate `manifest.json` from the repository root with `rsconnect::writeManifest(appPrimaryDoc = "app.R", appFiles = c("app.R", list.files("app", recursive = TRUE, full.names = TRUE), list.files("data", pattern = "\\\\.(csv|json)$", full.names = TRUE)))`. `deploy/huggingface/` holds a Docker Space alternative (Hugging Face now requires PRO for Docker Spaces).
 
 ## Data (`data/`)
 
