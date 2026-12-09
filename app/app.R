@@ -6,6 +6,7 @@ suppressPackageStartupMessages({
   library(tidyr)
   library(ggplot2)
   library(DT)
+  library(bslib)
 })
 
 data_dir <- if (dir.exists("data")) "data" else file.path("..", "data")
@@ -27,6 +28,18 @@ effects <- effects |>
   left_join(studies |> select(study_id, short), by = "study_id") |>
   mutate(is_gene = grepl("^[A-Z][A-Z0-9]+(-[A-Z0-9]+)?$", feature),
          sign = suppressWarnings(as.numeric(sign)))
+# timepoint text -> weeks -> bin, so the gene heatmap can be split by time
+tp_weeks <- function(tp) {
+  t <- tolower(tp)
+  n <- suppressWarnings(as.numeric(sub("^[^0-9]*([0-9.]+).*$", "\\1", t)))
+  w <- ifelse(grepl("year", t), n * 52, ifelse(grepl("day", t), n / 7, ifelse(grepl(" h$|hour", t), NA, n)))
+  w[grepl("resolved", t)] <- 52
+  w
+}
+TIME_BINS <- c("\u2264 2 wk", "3-8 wk", "\u2265 12 wk", "other")
+effects <- effects |> mutate(weeks = tp_weeks(timepoint),
+                             time_bin = factor(case_when(is.na(weeks) ~ "other", weeks <= 2.5 ~ TIME_BINS[1],
+                                                         weeks < 10 ~ TIME_BINS[2], TRUE ~ TIME_BINS[3]), levels = TIME_BINS))
 # one row per model cell type
 eff_cell <- effects |> separate_rows(cell_type_model, sep = ";")
 pw_long <- pathways |> separate_rows(genes, sep = ";") |> rename(gene = genes)
@@ -43,55 +56,72 @@ arrow_lab <- function(s) ifelse(is.na(s), "", ifelse(s < -0.2, "↓", ifelse(s >
 sign_scale <- scale_fill_gradient2(low = "#2166ac", mid = "#f7f7f7", high = "#b2182b", midpoint = 0, limits = c(-1, 1),
                                    na.value = "white", name = "mean sign\n(-1 down, +1 up)")
 
-ui <- navbarPage(
-  "Skin Intervention Atlas",
-  header = fluidRow(column(12, wellPanel(
-    fluidRow(
-      column(3, selectInput("disease", "Disease", c("all", sort(unique(effects$disease))), "all")),
-      column(5, selectizeInput("iv", "Interventions", interventions$intervention_id, multiple = TRUE,
-                               selected = c("ixekizumab", "secukinumab", "bimekizumab", "risankizumab", "etanercept", "dupilumab"))),
-      column(4, checkboxInput("measured", "Only cell types measured in the study (scRNA, IHC, sorted cells)", FALSE),
-             checkboxInput("no_invitro", "Hide in vitro gain-of-function rows", TRUE)))))),
-  tabPanel("Genes up / down",
-           p("Each tile summarises all reported rows for the gene and drug: mean of -1 (down), 0 (unchanged / persists), +1 (up)",
-             "in lesional skin after vs before treatment. Arrows give the call; hover the table for timepoints and sources."),
-           fluidRow(column(4, selectInput("gene_set", "Gene set", c("all genes", pathways$pathway))),
-                    column(4, sliderInput("min_iv", "Show genes reported for at least N interventions", 1, 6, 1, step = 1)),
-                    column(4, selectInput("cellf", "Cell type", c("all", CELL_POS$cell, "tissue"), "all"))),
-           plotOutput("gene_heat", height = "760px"),
-           DTOutput("gene_tab")),
-  tabPanel("Cell-cell communication",
-           fluidRow(column(3, selectInput("iv_cci", "Intervention", interventions$intervention_id, "ixekizumab"),
-                           checkboxInput("hide_nd", "Hide pairs with no data", TRUE),
-                           helpText("Edge = ligand-receptor pair from sender to receiver cell type.",
-                                    "Status combines the observed change of the ligand (in the sender) and the receptor (in the receiver):",
-                                    "'blocked by drug' when the drug neutralises the ligand or receptor itself.",
-                                    "Node colour = change in abundance of that cell type."),
-                           uiOutput("iv_info")),
-                    column(9, plotOutput("cci_plot", height = "640px"))),
-           DTOutput("cci_tab")),
-  tabPanel("CCI from scRNA", uiOutput("sc_ui")),
-  tabPanel("Cell types (scRNA)", uiOutput("ct_ui")),
-  tabPanel("Pathways",
-           fluidRow(column(4, checkboxInput("by_time", "Split by timepoint", FALSE))),
-           plotOutput("pw_heat", height = "560px"),
-           p("Score = mean sign of the pathway genes with data; number = genes with data. Barrier genes are expected to rise when disease resolves."),
-           DTOutput("pw_tab")),
-  tabPanel("log2FC (GEO)", uiOutput("geo_ui")),
-  tabPanel("Sources",
-           h4("Interventions"), DTOutput("iv_tab"),
-           h4("Studies"), DTOutput("st_tab"))
+iv_choices <- setNames(interventions$intervention_id, interventions$drug)
+dis_choices <- c("all", sort(unique(effects$disease)))
+side <- function(...) sidebar(width = 300, bg = "#f8f9fa", ...)
+theme <- bs_theme(version = 5, bootswatch = "flatly", primary = "#2c3e50", base_font = font_collection("system-ui", "sans-serif"),
+                  font_scale = 0.92)
+
+ui <- page_navbar(
+  title = "Skin Intervention Atlas", theme = theme, fillable = FALSE,
+  sidebar = sidebar(width = 280, title = "Main settings", open = "always",
+    selectInput("g_disease", "Disease", dis_choices, "all"),
+    selectizeInput("g_iv", "Interventions", iv_choices, multiple = TRUE,
+                   selected = c("ixekizumab", "secukinumab", "brodalumab", "bimekizumab", "risankizumab", "etanercept", "dupilumab")),
+    checkboxInput("g_measured", "Only cell types measured in the study (scRNA, IHC, sorted cells)", FALSE),
+    checkboxInput("g_invitro", "Hide in vitro stimulation", TRUE),
+    helpText("Applies to all tabs. Tab-specific options are in the panel inside each tab.")),
+  nav_panel("Genes",
+    layout_sidebar(
+      side(selectInput("g_mode", "Values", c("Literature: direction by time" = "lit", "GEO: paired log2FC" = "geo")),
+           selectInput("gene_set", "Gene set", c("all genes", pathways$pathway), "IL-17 response (KC)"),
+           conditionalPanel("input.g_mode == 'lit'",
+             selectInput("cellf", "Cell type", c("all", CELL_POS$cell, "tissue"), "all"),
+             sliderInput("min_iv", "Genes reported for at least N drugs", 1, 6, 1, step = 1))),
+      card(card_header(textOutput("gene_title", inline = TRUE)), plotOutput("gene_heat", height = "720px")),
+      card(card_header("Rows behind the tiles"), DTOutput("gene_tab")))),
+  nav_panel("Cell-cell communication",
+    navset_card_underline(
+      nav_panel("From literature",
+        layout_sidebar(
+          side(selectInput("iv_cci", "Intervention", iv_choices, "ixekizumab"),
+               checkboxInput("hide_nd", "Hide pairs with no data", TRUE),
+               uiOutput("iv_info"),
+               helpText("Edge = ligand-receptor pair, sender to receiver. Colour = observed change of ligand (in sender) and",
+                        "receptor (in receiver); dashed purple = the drug neutralises this ligand or receptor.",
+                        "Node colour = change in abundance.")),
+          plotOutput("cci_plot", height = "620px"), DTOutput("cci_tab"))),
+      nav_panel("From scRNA", uiOutput("sc_ui")))),
+  nav_panel("Cell types (scRNA)", uiOutput("ct_ui")),
+  nav_panel("Pathways",
+    layout_sidebar(
+      side(checkboxInput("by_time", "Split by time", FALSE),
+           helpText("Score = mean direction (-1..+1) of the pathway genes reported in the literature; number = genes with data.",
+                    "Barrier genes are expected to rise when disease resolves.")),
+      card(plotOutput("pw_heat", height = "520px")), DTOutput("pw_tab"))),
+  nav_panel("Volcano (GEO)", uiOutput("geo_ui")),
+  nav_panel("Sources",
+    card(card_header("Interventions"), DTOutput("iv_tab")),
+    card(card_header("Studies"), DTOutput("st_tab")))
 )
 
 server <- function(input, output, session) {
-  filt <- reactive({
+  filt_by <- function(dis, iv, meas, invitro = TRUE) {
     d <- eff_cell
-    if (input$disease != "all") d <- filter(d, disease == input$disease)
-    if (length(input$iv)) d <- filter(d, intervention_id %in% input$iv)
-    if (input$measured) d <- filter(d, cell_assignment == "measured")
-    if (input$no_invitro) d <- filter(d, intervention_id != "il17_tnf_in_vitro")
+    if (!is.null(dis) && dis != "all") d <- filter(d, disease == dis)
+    if (length(iv)) d <- filter(d, intervention_id %in% iv)
+    if (isTRUE(meas)) d <- filter(d, cell_assignment == "measured")
+    if (isTRUE(invitro)) d <- filter(d, intervention_id != "il17_tnf_in_vitro")
     d
-  })
+  }
+  filt <- reactive(filt_by(input$g_disease, input$g_iv, input$g_measured, input$g_invitro))
+  observeEvent(list(input$g_iv, input$g_disease), {
+    ch <- interventions |> filter(is.null(input$g_iv) | intervention_id %in% input$g_iv,
+                                  input$g_disease == "all" | grepl(input$g_disease, diseases, fixed = TRUE) |
+                                    intervention_id %in% effects$intervention_id[effects$disease == input$g_disease])
+    sel <- if (isTRUE(input$iv_cci %in% ch$intervention_id)) input$iv_cci else ch$intervention_id[1]
+    updateSelectInput(session, "iv_cci", choices = setNames(ch$intervention_id, ch$drug), selected = sel)
+  }, ignoreNULL = FALSE)
 
   # ---------------- genes
   gene_rows <- reactive({
@@ -100,21 +130,46 @@ server <- function(input, output, session) {
     if (input$cellf != "all") d <- filter(d, cell_type_model == input$cellf)
     d
   })
+  set_genes <- reactive(if (input$gene_set == "all genes") NULL else pw_long$gene[pw_long$pathway == input$gene_set])
+  output$gene_title <- renderText(if (input$g_mode == "lit")
+    "Direction reported in the literature (lesional skin, after vs before), split by time since start of treatment" else
+    "Paired log2 fold change from GEO (lesional skin, after vs before); * FDR < 0.05")
   output$gene_heat <- renderPlot({
+    if (input$g_mode == "geo") {
+      validate(need(!is.null(geo), "No GEO results in data/geo_log2fc.csv."))
+      g <- set_genes()
+      validate(need(length(g), "Choose a gene set for the GEO view."))
+      d <- geo |> filter(gene %in% g, is.null(input$g_iv) | intervention_id %in% input$g_iv)
+      validate(need(nrow(d) > 0, "No GEO data for these drugs (GEO covers ixekizumab, brodalumab, guselkumab, etanercept, secukinumab)."))
+      d <- d |> mutate(col = sub("_vs_baseline", "", contrast),
+                       wk = suppressWarnings(as.numeric(sub(".*wk([0-9]+).*", "\\1", col))),
+                       comp = ifelse(grepl(" ", col), sub(" .*", "", col), ""))
+      ord <- d |> distinct(col, comp, wk) |> arrange(comp != "biopsy" & comp != "", comp, wk) |> pull(col) |> unique()
+      lim <- min(6, max(1, quantile(abs(d$log2fc), .95, na.rm = TRUE)))
+      return(ggplot(d, aes(factor(col, levels = ord), gene, fill = log2fc)) + geom_tile(colour = "white") +
+        geom_text(aes(label = ifelse(!is.na(padj) & padj < .05, "*", "")), vjust = .75) +
+        scale_fill_gradient2(low = "#2166ac", mid = "#f7f7f7", high = "#b2182b", limits = c(-lim, lim), oob = scales::squish, name = "log2FC") +
+        facet_grid(. ~ intervention_id, scales = "free_x", space = "free_x") +
+        theme(strip.text = element_text(face = "bold")) +
+        labs(x = NULL, y = NULL) + theme_minimal(base_size = 12) +
+        theme(axis.text.x = element_text(angle = 40, hjust = 1, size = 9), panel.grid = element_blank()))
+    }
     d <- gene_rows() |> distinct(effect_id, .keep_all = TRUE) |>
-      group_by(feature, intervention_id) |> summarise(s = mean(sign), n = n(), .groups = "drop")
-    keep <- d |> count(feature) |> filter(n >= input$min_iv) |> pull(feature)
+      group_by(feature, intervention_id, time_bin) |> summarise(s = mean(sign), n = n(), .groups = "drop")
+    keep <- d |> distinct(feature, intervention_id) |> count(feature) |> filter(n >= input$min_iv) |> pull(feature)
     d <- filter(d, feature %in% keep)
     validate(need(nrow(d) > 0, "No gene-level rows for this selection."))
     ord <- d |> group_by(feature) |> summarise(m = mean(s)) |> arrange(m) |> pull(feature)
     ggplot(d, aes(intervention_id, factor(feature, levels = ord), fill = s)) +
       geom_tile(colour = "white") + geom_text(aes(label = arrow_lab(s)), size = 3.6) + sign_scale +
+      facet_grid(. ~ time_bin, scales = "free_x", space = "free_x") +
       labs(x = NULL, y = NULL) + theme_minimal(base_size = 12) +
-      theme(axis.text.x = element_text(angle = 35, hjust = 1), panel.grid = element_blank())
+      theme(axis.text.x = element_text(angle = 40, hjust = 1), panel.grid = element_blank(),
+            strip.text = element_text(face = "bold"), panel.spacing = unit(10, "pt"))
   })
   output$gene_tab <- renderDT({
     gene_rows() |> distinct(effect_id, .keep_all = TRUE) |>
-      select(intervention_id, feature, direction, magnitude, timepoint, cell_type_reported, cell_assignment, assay, short, note) |>
+      select(intervention_id, feature, direction, magnitude, timepoint, time_bin, cell_type_reported, cell_assignment, assay, short, note) |>
       datatable(rownames = FALSE, filter = "top", options = list(pageLength = 15, scrollX = TRUE))
   })
 
@@ -129,7 +184,7 @@ server <- function(input, output, session) {
   cci <- reactive({
     iv <- input$iv_cci
     d <- eff_cell |> filter(intervention_id == iv, !is.na(sign))
-    if (input$measured) d <- filter(d, cell_assignment == "measured")
+    if (isTRUE(input$g_measured)) d <- filter(d, cell_assignment == "measured")
     tg <- strsplit(interventions$direct_target_genes[interventions$intervention_id == iv], ";")[[1]]
     tg <- tg[!is.na(tg)]
     e <- lr |> separate_rows(sources, sep = ";") |> separate_rows(targets, sep = ";") |>
@@ -300,9 +355,10 @@ server <- function(input, output, session) {
 
   # ---------------- pathways
   pw <- reactive({
-    d <- filt() |> filter(is_gene, !is.na(sign)) |> distinct(effect_id, .keep_all = TRUE) |>
+    d <- filt() |> filter(is_gene, !is.na(sign)) |>
+      distinct(effect_id, .keep_all = TRUE) |>
       inner_join(pw_long, by = c("feature" = "gene"), relationship = "many-to-many")
-    grp <- if (input$by_time) c("pathway", "intervention_id", "timepoint") else c("pathway", "intervention_id")
+    grp <- if (input$by_time) c("pathway", "intervention_id", "time_bin") else c("pathway", "intervention_id")
     d |> group_by(across(all_of(c(grp, "feature")))) |> summarise(s = mean(sign), .groups = "drop") |>
       group_by(across(all_of(grp))) |>
       summarise(score = mean(s), n_genes = n(), up = sum(s > 0), down = sum(s < 0),
@@ -311,7 +367,7 @@ server <- function(input, output, session) {
   output$pw_heat <- renderPlot({
     d <- pw()
     validate(need(nrow(d) > 0, "No pathway genes for this selection."))
-    if (input$by_time) d$intervention_id <- paste(d$intervention_id, d$timepoint, sep = " | ")
+    if (input$by_time) d$intervention_id <- paste(d$intervention_id, d$time_bin, sep = " | ")
     ggplot(d, aes(intervention_id, pathway, fill = score)) + geom_tile(colour = "white") +
       geom_text(aes(label = n_genes), size = 3.4) + sign_scale + labs(x = NULL, y = NULL) +
       theme_minimal(base_size = 12) + theme(axis.text.x = element_text(angle = 35, hjust = 1), panel.grid = element_blank())
