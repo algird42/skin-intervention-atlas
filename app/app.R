@@ -64,7 +64,7 @@ STATUS_COL <- c("blocked by drug" = "#5b2a86", "down" = "#2166ac", "up" = "#b218
                 "unchanged" = "#9e9e9e", "no data" = "#d9d9d9")
 arrow_lab <- function(s) ifelse(is.na(s), "", ifelse(s < -0.2, "↓", ifelse(s > 0.2, "↑", "=")))
 sign_scale <- scale_fill_gradient2(low = "#2166ac", mid = "#f7f7f7", high = "#b2182b", midpoint = 0, limits = c(-1, 1),
-                                   na.value = "white", name = "mean sign\n(-1 down, +1 up)")
+                                   na.value = "#d9d9d9", name = "mean sign\n(-1 down, +1 up)\ngrey = no data")
 
 iv_choices <- setNames(interventions$intervention_id, interventions$drug)
 dis_choices <- c("all", sort(unique(effects$disease)))
@@ -184,6 +184,9 @@ server <- function(input, output, session) {
     d <- filter(d, feature %in% keep)
     validate(need(nrow(d) > 0, "No gene-level rows for this selection."))
     ord <- d |> group_by(feature) |> summarise(m = mean(s)) |> arrange(m) |> pull(feature)
+    # show every drug x time column that has any data, with grey tiles where a gene was not reported
+    cols <- d |> distinct(intervention_id, time_bin)
+    d <- cols |> cross_join(distinct(d, feature)) |> left_join(d, by = c("intervention_id", "time_bin", "feature"))
     ggplot(d, aes(intervention_id, factor(feature, levels = ord), fill = s)) +
       geom_tile(colour = "white") + geom_text(aes(label = arrow_lab(s)), size = 3.6) + sign_scale +
       facet_grid(. ~ time_bin, scales = "free_x", space = "free_x") +
