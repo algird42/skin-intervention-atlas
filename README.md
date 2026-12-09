@@ -1,84 +1,88 @@
 # Skin Intervention Atlas
 
-Справочная база и Shiny-приложение о том, **что на самом деле происходит в коже человека при лечении**: какие цитокины, лиганды, рецепторы и гены растут или падают, в каких клетках, как меняется межклеточная коммуникация (CCI) и сигнальные пути. Всё взято из опубликованных исследований биопсий до и после терапии, а не из модели. Поэтому база годится как эталон для проверки предсказаний моделей вмешательств (например, SkinSignal).
+A reference database and R Shiny app showing **what actually changes in human skin under treatment**. It covers which cytokines, ligands, receptors and genes go up or down, in which cell types, and how cell-cell communication (CCI) and signalling pathways change. Everything comes from published before/after biopsy studies and public GEO datasets, not from a model. That makes it a ground truth for checking the predictions of intervention models such as SkinSignal.
 
-## Запуск
+Diseases covered: psoriasis, generalized pustular psoriasis, atopic dermatitis and prurigo nodularis. Interventions: anti-IL-17A/F/RA, anti-IL-23, anti-TNF, cyclosporine, JAK/TYK2 inhibitors, anti-IL-36R, dupilumab, tralokinumab, abrocitinib, fezakinumab and nemolizumab. A separate in vitro section covers cytokine stimulation of keratinocytes and fibroblasts.
+
+## Run
 
 ```r
-install.packages(c("shiny", "dplyr", "tidyr", "ggplot2", "DT"))
-shiny::runApp("app")      # из корня репозитория
+install.packages(c("shiny", "bslib", "dplyr", "tidyr", "ggplot2", "DT"))
+shiny::runApp("app")      # from the repository root
 ```
 
-Вкладки приложения:
-- **Genes up / down**: тепловая карта генов по препаратам (↓/↑/=). Можно фильтровать по набору генов, типу клетки и брать только строки, где клетка определена в самом исследовании.
-- **Cell-cell communication**: граф пар лиганд–рецептор между типами клеток, расположенный по слоям кожи. Цвет ребра показывает, заблокирована ли пара самим препаратом или идёт вниз, вверх либо смешанно. Цвет узла показывает изменение численности клеток.
-- **Pathways**: средний знак изменения по сигнальным путям (IL-17, IL-23/Th17, Th1/IFN, TNF/DC, Th2, барьер, пролиферация, нейтрофилы, IL-36, цитотоксичность), при желании с разбивкой по срокам.
-- **log2FC (GEO)**: вулкан-графики по сырым данным GEO, если посчитан `data/geo_log2fc.csv`.
-- **Sources**: препараты и исследования со ссылками.
+The left sidebar holds the shared settings (disease, interventions, cell-type filters). Each tab adds its own options.
 
-## Данные (`data/`)
-
-| Файл | Что внутри |
+| Tab | What it shows |
 |---|---|
-| `interventions.csv` | Препарат → прямая мишень (HGNC) → что блокирует → соответствие возмущению в SkinSignal Studio. |
-| `studies.csv` | Цитата, PMID, DOI, дизайн, сроки биопсий, метод, GEO, `source_read` (full text или abstract). |
-| `effects.csv` | Одна строка на ген или признак: направление, знак (−1/0/+1), величина, срок, тип клетки (`cell_type_model`), `cell_assignment` (`measured` значит, что клетка определена в исследовании; `inferred` значит бульковая биопсия, клетка назначена по известному источнику гена), связь с полями и парами лиганд–рецептор модели. |
-| `intervention_effects.json` | То же во вложенной структуре (`skinsignal.intervention_effects/v1`). |
-| `lr_pairs.csv` | Курированные пары лиганд–рецептор кожи: клетки-отправители и получатели, путь. |
-| `pathways.csv` | Наборы генов сигнальных путей. |
-| `geo_log2fc.csv` | Парные log2FC (очаг после / до) по GEO: микрочипы из `scripts/geo_log2fc.R` и RNA-seq GSE171012 (секукинумаб) из `scripts/geo_rnaseq.R`; у GSE171012 в `contrast` указан компартмент (`biopsy`, `CD8`, `Teff`, `Treg`). |
-| `geo_samples.csv` | Разбор аннотации образцов GEO: пациент, очаг, срок, исключён ли образец. |
-| `celltype_log2fc.csv` | scRNA-seq GSE228421 (рисанкизумаб): парный псевдобалк по типам клеток модели (`cell_type_model`), `day3_vs_day0` и `day14_vs_day0`, только очаг. |
-| `scrna_lr_expression.csv` | GSE228421: средняя log-нормированная экспрессия и % экспрессирующих клеток для генов лигандов и рецепторов из `lr_pairs.csv`, по типу клетки и сроку (`LS_day0`, `LS_day3`, `LS_day14`, `NL_day0`). |
-| `celltype_abundance.csv` | GSE228421: число и доля клеток каждого типа на пациента и срок. |
-| `stimulation_log2fc.csv` | In vitro: ответ кератиноцитов (`KCb`) и фибробластов (`FIB`) на IL-17A, TNF, IL-17A+TNF, IL-22, IFNG, IFNA, IL-4, IL-13 против контроля той же культуры (GSE36287, GSE12109, GSE24767, GSE315599; `scripts/geo_stimulation.R`). |
-| `stimulation_studies.csv` | Источники стимуляций: клетки, стимулы, дозы, время, число повторов, платформа. |
+| **Genes** | Gene × drug heatmap. *Literature*: direction reported in papers (↓/↑/=), split by time since start of treatment (≤ 2, 3–8, ≥ 12 weeks); grey = not reported. *GEO*: paired log2 fold changes per drug and week, * = FDR < 0.05. |
+| **Cell-cell communication** | Ligand-receptor graph between cell types, laid out by skin layer. *From literature*: edge colour = observed change of ligand and receptor; dashed purple = the drug neutralises that ligand or receptor; node colour = change in cell abundance (grey = no data). *From scRNA*: ligand × receptor expression score before vs after (risankizumab, GSE228421). |
+| **Cell types (scRNA)** | Pseudobulk log2FC per cell type and cell-type fractions over time (risankizumab). |
+| **Pathways** | *Activity*: cytokine-response (CytoSig) and pathway (PROGENy) activity per drug and week, per cell type for scRNA, plus in vitro stimulation as a positive control. *Literature vote*: mean direction of pathway genes from papers, for drugs without transcriptome data. |
+| **Stimulation (in vitro)** | Responses of cultured keratinocytes and fibroblasts to IL-17A, TNF, IL-17A+TNF, IL-22, IFNG, IFNA, IL-4 and IL-13. *Drug vs stimulation* compares the genes a cytokine induces in vitro with what a drug does in patients. Kept separate from patient data. |
+| **Volcano (GEO)** | Volcano plots per dataset and contrast. |
+| **Sources** | Interventions and studies with links. |
 
-Источником правды служит `curation/build.py`: записи правятся там, а потом пересобираются командой `python curation/build.py data`.
+## Data (`data/`)
 
-## Сырые данные GEO
+| File | Contents |
+|---|---|
+| `interventions.csv` | Drug → direct target (HGNC) → what it blocks → matching perturbation in SkinSignal Studio. |
+| `studies.csv` | Citation, PMID, DOI, design, biopsy timepoints, assay, GEO accession, `source_read` (full text or abstract). |
+| `effects.csv` | One row per gene or feature: direction, sign (−1/0/+1), magnitude, timepoint, cell type (`cell_type_model`), `cell_assignment`, and links to model fields and ligand-receptor pairs. `cell_assignment` is `measured` when the study resolved the cell type and `inferred` when the biopsy was bulk and the cell type was assigned from the gene's known source. |
+| `intervention_effects.json` | The same records as a nested structure (`skinsignal.intervention_effects/v1`). |
+| `lr_pairs.csv` | Curated skin ligand-receptor pairs: sender and receiver cell types, pathway. |
+| `pathways.csv` | Gene sets used for the literature view. |
+| `geo_log2fc.csv` | Paired log2FC in lesional skin, after vs before. Microarrays come from `scripts/geo_log2fc.R`; RNA-seq GSE171012 (secukinumab) comes from `scripts/geo_rnaseq.R`, with the compartment in `contrast` (`biopsy`, `CD8`, `Teff`, `Treg`). |
+| `geo_samples.csv` | Parsed GEO sample annotation: patient, lesional or not, timepoint, excluded or not. |
+| `celltype_log2fc.csv` | scRNA-seq GSE228421 (risankizumab): paired pseudobulk per cell type, `day3_vs_day0` and `day14_vs_day0`, lesional only. |
+| `scrna_lr_expression.csv` | GSE228421: mean log-normalised expression and % expressing cells for ligand and receptor genes, by cell type and timepoint (`LS_day0`, `LS_day3`, `LS_day14`, `NL_day0`). |
+| `celltype_abundance.csv` | GSE228421: number and fraction of cells of each type per patient and timepoint. |
+| `stimulation_log2fc.csv` | In vitro: keratinocytes (`KCb`) and fibroblasts (`FIB`) after cytokine stimulation vs matched controls (GSE36287, GSE12109, GSE24767, GSE315599). |
+| `stimulation_studies.csv` | Stimulation sources: cells, stimuli, doses, times, replicates, platform. |
+| `pathway_activity.csv` | CytoSig and PROGENy activity for every contrast (bulk, cell type, stimulation). |
+
+The curated literature records live in `curation/build.py`. Edit them there, then rebuild with `python curation/build.py data`.
+
+## Recomputing from GEO
 
 ```r
-BiocManager::install(c("GEOquery", "limma"))
+BiocManager::install(c("GEOquery", "limma", "edgeR", "org.Hs.eg.db"))
 ```
 ```bash
-Rscript scripts/geo_log2fc.R inspect   # проверить разбор аннотации образцов (пациент, срок, очаг)
-Rscript scripts/geo_log2fc.R           # посчитать log2FC
+Rscript scripts/geo_log2fc.R inspect   # check how sample annotation is parsed (patient, timepoint, lesional)
+Rscript scripts/geo_log2fc.R           # microarrays: GSE31652 ixekizumab, GSE53552 brodalumab, GSE51440 guselkumab, GSE11903 etanercept
+Rscript scripts/geo_rnaseq.R           # RNA-seq GSE171012 secukinumab, limma-voom ~ patient + time per compartment
+Rscript scripts/geo_stimulation.R      # in vitro stimulation: stimulus vs control, blocked by donor
+Rscript scripts/pathway_activity.R     # CytoSig / PROGENy activity; signatures are downloaded into data/geo_cache
 ```
-Наборы данных: GSE31652 (иксекизумаб), GSE53552 (бродалумаб), GSE51440 (гуселькумаб), GSE11903 (этанерцепт). Модель для каждого: limma `~ patient + time`, только очаг, только активная группа.
+The paired model for every dataset is limma `~ patient + time`, using lesional samples of the active arm only.
 
-RNA-seq GSE171012 (секукинумаб 300 мг; биопсия и отсортированные T-клетки CD8, Teff, Treg; недели 0, 2, 4, 12):
-```bash
-Rscript scripts/geo_rnaseq.R           # limma-voom ~ patient + time по каждому компартменту
-```
-
-scRNA-seq GSE228421 (рисанкизумаб, дни 0, 3, 14; Francis 2024). В GEO лежат только сырые матрицы 10x без аннотации клеток, поэтому скрипт сам отбирает клетки, кластеризует и размечает их по маркерам (архив 2,6 ГБ, пик памяти около 5 ГБ):
+GEO has only raw 10x matrices for scRNA-seq GSE228421 (risankizumab, days 0, 3 and 14; Francis et al. 2024), with no cell annotation. The script therefore does QC, clustering and marker-based annotation itself. The archive is 2.6 GB and peak memory is about 5 GB.
 ```bash
 conda create -n scrna python=3.11 && conda run -n scrna pip install scanpy harmonypy leidenalg igraph scikit-misc "pynndescent<0.6"
-conda run -n scrna python -I scripts/scrna_pseudobulk.py   # клетки, типы, псевдобалк, LR-экспрессия, численность
-Rscript scripts/scrna_pseudobulk_de.R                       # edgeR ~ patient + time по каждому типу клеток
+conda run -n scrna python -I scripts/scrna_pseudobulk.py   # cells, types, pseudobulk, LR expression, abundance
+Rscript scripts/scrna_pseudobulk_de.R                       # edgeR ~ patient + time per cell type
 ```
 
-## Активность путей
+**Pathway activity.** For each contrast (drug × time, and also × cell type for scRNA), the gene-level statistic is `sign(log2FC) · z(p)`. A source's activity is the t-value of the slope in `t_gene ~ weight_gene` (univariate linear model, as in decoupleR). The signatures are CytoSig cytokine-response signatures (43 cytokines) and PROGENy pathways (14 pathways, top 500 genes each). A negative value means the genes this cytokine or pathway normally induces went down after treatment. The p-values ignore gene-gene correlation, so read the scores as a ranking.
 
-```bash
-Rscript scripts/geo_stimulation.R   # in vitro стимуляции: limma / limma-voom, стимул против контроля, блок по донору
-Rscript scripts/pathway_activity.R   # нужны только dplyr и tidyr; веса CytoSig и PROGENy скачиваются в data/geo_cache
-```
-Для каждого контраста (препарат × срок, а в scRNA ещё и тип клеток) генная статистика равна `sign(log2FC)·z(p)`. Активность источника — это t-значение наклона в регрессии `t_gene ~ weight_gene` (ULM, как в decoupleR). Используются сигнатуры ответа на цитокины CytoSig (43 цитокина) и пути PROGENy (14, топ-500 генов). Отрицательное значение значит, что гены, которые этот цитокин или путь обычно индуцирует, после лечения упали. p-значения не учитывают корреляцию генов, поэтому читать результат лучше как ранжирование. Результат лежит в `data/pathway_activity.csv`, в приложении это вкладка Pathways → Activity.
+## Key observations
 
-## Что видно в данных (кратко)
+1. **IL-17A / IL-17RA blockade** (ixekizumab, secukinumab, brodalumab, bimekizumab). Keratinocyte response genes fall first, within 1–2 weeks: `DEFB4A`, `S100A7/8/9`, `LCN2`, `IL19`, `CXCL1`, `CXCL8`, `CCL20`, `IL36G`, `KRT16`. Neutrophils leave the epidermis by week 2. T cells and DCs clear slowly, over 6–12 weeks. TNF barely changes, and mast cells do not change.
+2. **Feedback.** After IL-17A blockade, upstream signals also fall: `IL23A`, `IL12B`, `IFNG`, `IL22` and `IL17A/F` themselves. This is the keratinocyte → DC/T-cell loop. The current SkinSignal Studio model does not include it.
+3. **IL-23 blockade** (risankizumab, guselkumab). The keratinocyte endpoints are the same. scRNA also shows loss of the inflammatory WNT5A+/IL24+ fibroblast state; these fibroblasts express `IL17RA/RC` and `TNFRSF1A` but not `IL23R`. DC3 cells keep expressing `IL23A`, because the antibody neutralises the ligand but does not remove the producer cell.
+4. **TNF blockade** (etanercept). Inflammatory DC products (`IL23A`, `NOS2`) fall first, then the Th17 axis, and Th1 genes (`IFNG`, `MX1`) fall late. CytoSig IL-17A activity is already down at week 1.
+5. **Residual disease.** Clinically resolved skin keeps resident αβ T-cell clones that make IL-17A and IL-22 (Matos 2017). After 12 weeks of secukinumab an IFN signature (`OAS1-3`) persists and metallothioneins stay low.
+6. **Atopic dermatitis** (dupilumab, tralokinumab, abrocitinib, fezakinumab). Th2 chemokines fall (`CCL17`, `CCL18`, `CCL22`, `CCL26`) and barrier genes rise (`FLG`, `LOR`, `CLDN1`). The Th17/Th22 axis also decreases. With fezakinumab the effect depends on baseline IL-22, so comparisons need stratification.
+7. **JAK / TYK2.** The earliest proximal marker is pSTAT1/3 in keratinocytes, which falls on day 1 with tofacitinib.
+8. **Drug vs stimulation.** Genes induced by IL-17A+TNF in cultured keratinocytes fall after 12 weeks of secukinumab in patients (Spearman ρ = −0.51 over 916 responsive genes).
 
-1. **Блок IL-17A или IL-17RA (иксекизумаб, секукинумаб, бродалумаб, бимекизумаб).** Первыми, за 1–2 недели, падают ответные гены кератиноцитов: `DEFB4A`, `S100A7/8/9`, `LCN2`, `IL19`, `CXCL1`, `CXCL8`, `CCL20`, `IL36G` и `KRT16`. Нейтрофилы уходят из эпидермиса уже к 2-й неделе. T-клетки и DC уходят медленно, за 6–12 недель. TNF почти не меняется, тучные клетки не меняются.
-2. **Обратная связь.** После блока IL-17A падают и вышестоящие сигналы: `IL23A`, `IL12B`, `IFNG`, `IL22` и сам `IL17A/F`. Это петля кератиноцит → DC/T. **В текущей модели Studio её нет.** Блок `IL17A-IL17RA` там не уменьшает `IL23A-IL23R` и активацию TH17, а в данных они падают.
-3. **Блок IL-23 (рисанкизумаб, гуселькумаб).** Конечные точки в кератиноцитах те же. По scRNA (Francis 2024) также уходит воспалительный фибробласт WNT5A+/IL24+: на нём есть `IL17RA/RC` и `TNFRSF1A`, но нет `IL23R`, то есть он зависит от IL-23 опосредованно. Сами DC3 при этом продолжают экспрессировать `IL23A` (и даже больше): антитело нейтрализует лиганд, а клетку-продуцент не убирает. Значит, в модели это должно быть `block`, а не `remove:DC`.
-4. **Блок TNF (этанерцепт).** Сначала падают продукты воспалительных DC (`IL23A`, `NOS2`), затем ось Th17 (`IL17A`, `IL22`, `CCL20`, `DEFB4A`), а гены Th1 (`IFNG`, `MX1`) падают поздно. В модели TNF сейчас действует только на KC, а в данных он управляет и выработкой IL-23 в DC.
-5. **Остаточная болезнь.** В клинически чистой коже остаются клоны резидентных αβ T-клеток, которые продуцируют IL-17A и IL-22 (Matos 2017). Через 12 недель секукинумаба сохраняются IFN-сигнатура (`OAS1-3`) и низкие металлотионеины. Это источник рецидива, и для стационарного состояния после лечения его стоит заложить в модель.
-6. **АД (дупилумаб, тралокинумаб, аброцитиниб, фезакинумаб).** Падают Th2-хемокины (`CCL17`, `CCL18`, `CCL22`, `CCL26`). Барьерные гены (`FLG`, `LOR`, `CLDN1`) растут. Ось Th17/Th22 (`IL22`, `S100A`) тоже снижается. `IFNG` на 4-й неделе дупилумаба не меняется. У фезакинумаба эффект есть только у пациентов с высоким исходным уровнем IL-22, поэтому сравнивать нужно со стратификацией.
-7. **JAK и TYK2.** Самый ранний проксимальный маркер — pSTAT1/3 в кератиноцитах, он падает уже на 1-й день (тофацитиниб). `KRT16` снижается в 2,74 раза к 3-му дню.
+## Limitations
 
-## Ограничения
-
-- Величины из статей чаще всего даны как процент нормализации сигнатуры. Покеновые значения появятся после расчёта по GEO.
-- Для исследований, у которых `source_read = abstract`, список генов неполный.
-- Строки `il17_tnf_in_vitro` описывают добавление цитокинов, поэтому их знак противоположен блокаде.
+- Magnitudes from papers are often given only as percent normalisation of a disease signature. Gene-level values come from the GEO re-analyses.
+- For studies with `source_read = abstract`, gene lists are incomplete.
+- Small cohorts: scRNA has 5 patients per timepoint and the sorted T-cell RNA-seq has 7–13 pairs, so read directions and p-values rather than FDR alone.
+- GSE51440 (guselkumab) does not annotate the treatment arm, so placebo patients could not be removed.
+- In the scRNA data, neutrophils are not captured by 10x and Th17 cells are too few for pseudobulk. Ambient RNA may cause weak apparent changes of keratinocyte genes in other cell types.
+- In vitro stimulation shows cultured cells, not patient skin. IL-13 in GSE36287 has almost no effect, and IL-22 has only 3 donors.
