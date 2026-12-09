@@ -1,0 +1,2 @@
+curation/build.py linguist-language=Text linguist-detectable=false
+data/** linguist-generated=true
