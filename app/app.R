@@ -18,6 +18,10 @@ lr <- rd("lr_pairs.csv")
 pathways <- rd("pathways.csv")
 geo_file <- file.path(data_dir, "geo_log2fc.csv")
 geo <- if (file.exists(geo_file)) rd("geo_log2fc.csv") else NULL
+opt <- function(f) if (file.exists(file.path(data_dir, f))) rd(f) else NULL
+sc_lr <- opt("scrna_lr_expression.csv")      # per cell type x timepoint expression of ligands/receptors (scRNA)
+ct_fc <- opt("celltype_log2fc.csv")          # pseudobulk log2FC per cell type
+ct_ab <- opt("celltype_abundance.csv")       # cell type fractions per patient x timepoint
 
 effects <- effects |>
   left_join(studies |> select(study_id, short), by = "study_id") |>
@@ -66,6 +70,8 @@ ui <- navbarPage(
                            uiOutput("iv_info")),
                     column(9, plotOutput("cci_plot", height = "640px"))),
            DTOutput("cci_tab")),
+  tabPanel("CCI from scRNA", uiOutput("sc_ui")),
+  tabPanel("Cell types (scRNA)", uiOutput("ct_ui")),
   tabPanel("Pathways",
            fluidRow(column(4, checkboxInput("by_time", "Split by timepoint", FALSE))),
            plotOutput("pw_heat", height = "560px"),
@@ -181,6 +187,115 @@ server <- function(input, output, session) {
       transmute(lr_id, source, target, pathway, ligand_change = arrow_lab(lig_s), receptor_change = arrow_lab(rec_s), status,
                 studio_lr) |>
       datatable(rownames = FALSE, filter = "top", options = list(pageLength = 15))
+  })
+
+  # ---------------- CCI from scRNA expression
+  no_file <- function(f, script) tags$div(h4("No data yet"), p("Run ", tags$code(script), " to create ", tags$code(file.path("data", f)), " and restart the app."))
+  output$sc_ui <- renderUI({
+    if (is.null(sc_lr)) return(no_file("scrna_lr_expression.csv", "scripts/scrna_pseudobulk"))
+    tps <- sort(unique(sc_lr$timepoint))
+    tagList(
+      fluidRow(column(3, selectInput("sc_gse", "Dataset", unique(paste(sc_lr$gse, sc_lr$intervention_id, sep = " | ")))),
+               column(3, selectInput("sc_before", "Before", tps, if ("LS_day0" %in% tps) "LS_day0" else tps[1])),
+               column(3, selectInput("sc_after", "After", tps, if ("LS_day14" %in% tps) "LS_day14" else tail(tps, 1))),
+               column(3, sliderInput("sc_top", "Show strongest changes (edges)", 10, 150, 40, step = 5))),
+      fluidRow(column(3, selectInput("sc_pw", "Pathway", c("all", sort(unique(lr$pathway))))),
+               column(9, helpText("Edge score = mean ligand expression in the sender x mean receptor expression in the receiver",
+                                  "(log-normalised, from scRNA). Colour = log2(after / before) of that score; width = max score.",
+                                  "Node colour = log2 change of the cell type's fraction (if abundance file is present)."))),
+      plotOutput("sc_plot", height = "640px"), DTOutput("sc_tab"))
+  })
+  sc_edges <- reactive({
+    req(input$sc_gse, input$sc_before, input$sc_after)
+    g <- strsplit(input$sc_gse, " | ", fixed = TRUE)[[1]][1]
+    x <- filter(sc_lr, gse == g)
+    ex <- function(tp) x |> filter(timepoint == tp) |> select(cell_type_model, gene, mean_expr)
+    e <- lr |> separate_rows(sources, sep = ";") |> separate_rows(targets, sep = ";") |> rename(source = sources, target = targets)
+    if (!is.null(input$sc_pw) && input$sc_pw != "all") e <- filter(e, pathway == input$sc_pw)
+    for (tp in c(before = input$sc_before, after = input$sc_after)) {
+      m <- ex(tp)
+      L <- m |> rename(source = cell_type_model, ligand = gene, l = mean_expr)
+      R <- m |> rename(target = cell_type_model, receptor = gene, r = mean_expr)
+      sc <- e |> left_join(L, by = c("source", "ligand")) |> left_join(R, by = c("target", "receptor")) |> transmute(v = l * r)
+      e[[if (tp == input$sc_before) "before" else "after"]] <- sc$v
+    }
+    eps <- 1e-3
+    e |> filter(!is.na(before) | !is.na(after)) |>
+      mutate(before = coalesce(before, 0), after = coalesce(after, 0), lfc = log2((after + eps) / (before + eps)),
+             strength = pmax(before, after)) |>
+      filter(strength > 0)
+  })
+  output$sc_plot <- renderPlot({
+    e <- sc_edges()
+    validate(need(nrow(e) > 0, "No ligand-receptor expression for this selection."))
+    e <- e |> arrange(desc(abs(lfc) * sqrt(strength))) |> head(input$sc_top) |>
+      left_join(CELL_POS |> select(cell, x, y), by = c("source" = "cell")) |>
+      left_join(CELL_POS |> select(cell, xend = x, yend = y), by = c("target" = "cell")) |> filter(!is.na(x), !is.na(xend))
+    self <- filter(e, source == target); e2 <- filter(e, source != target)
+    nodes <- CELL_POS
+    if (!is.null(ct_ab)) {
+      g <- strsplit(input$sc_gse, " | ", fixed = TRUE)[[1]][1]
+      ab <- ct_ab |> filter(gse == g, timepoint %in% c(input$sc_before, input$sc_after)) |>
+        group_by(cell_type_model, timepoint) |> summarise(f = mean(fraction), .groups = "drop") |>
+        tidyr::pivot_wider(names_from = timepoint, values_from = f)
+      if (all(c(input$sc_before, input$sc_after) %in% names(ab)))
+        nodes <- nodes |> left_join(ab |> transmute(cell = cell_type_model,
+                                                     a = log2((.data[[input$sc_after]] + 1e-4) / (.data[[input$sc_before]] + 1e-4))), by = "cell")
+    }
+    if (!"a" %in% names(nodes)) nodes$a <- NA_real_
+    lim <- min(4, max(1, quantile(abs(e$lfc), .95, na.rm = TRUE)))
+    ggplot() +
+      annotate("rect", xmin = -0.2, xmax = 6.4, ymin = 3.5, ymax = 5.5, fill = "#fbf3e9", alpha = .8) +
+      annotate("text", x = -0.1, y = 5.35, label = "epidermis", hjust = 0, colour = "grey40") +
+      annotate("text", x = -0.1, y = 3.35, label = "dermis", hjust = 0, colour = "grey40") +
+      geom_curve(data = e2, aes(x, y, xend = xend, yend = yend, colour = lfc, linewidth = strength), curvature = .18,
+                 arrow = arrow(length = unit(7, "pt"), type = "closed"), alpha = .85) +
+      geom_point(data = self, aes(x + .25, y + .3, colour = lfc), shape = 1, size = 9, stroke = 1.4) +
+      geom_point(data = nodes, aes(x, y, fill = a), shape = 21, size = 17, colour = "grey30") +
+      geom_text(data = nodes, aes(x, y, label = cell), size = 3.6, fontface = "bold") +
+      scale_colour_gradient2(low = "#2166ac", mid = "grey85", high = "#b2182b", limits = c(-lim, lim), oob = scales::squish,
+                             name = "log2 change\nof LR score") +
+      scale_linewidth(range = c(.4, 2.6), name = "LR score") +
+      scale_fill_gradient2(low = "#2166ac", mid = "white", high = "#b2182b", na.value = "white", name = "log2 change\nof cell fraction") +
+      coord_equal(xlim = c(-0.3, 6.5), ylim = c(-0.2, 5.6)) + theme_void(base_size = 13)
+  })
+  output$sc_tab <- renderDT({
+    sc_edges() |> arrange(lfc) |> transmute(lr_id, source, target, pathway, before = signif(before, 3), after = signif(after, 3),
+                                            log2_change = round(lfc, 2)) |>
+      datatable(rownames = FALSE, filter = "top", options = list(pageLength = 15))
+  })
+
+  # ---------------- per cell type log2FC (pseudobulk) and abundance
+  output$ct_ui <- renderUI({
+    if (is.null(ct_fc) && is.null(ct_ab)) return(no_file("celltype_log2fc.csv", "scripts/scrna_pseudobulk"))
+    tagList(
+      if (!is.null(ct_fc)) tagList(
+        fluidRow(column(4, selectInput("ct_c", "Dataset / contrast", unique(paste(ct_fc$gse, ct_fc$contrast, sep = " | ")))),
+                 column(4, selectInput("ct_set", "Genes", c(pathways$pathway, "ligands and receptors (lr_pairs)"))),
+                 column(4, numericInput("ct_fdr", "Mark FDR below", .05, 0, 1, .01))),
+        plotOutput("ct_heat", height = "620px"),
+        p("Pseudobulk per patient and cell type, paired model; * = FDR below cutoff.")),
+      if (!is.null(ct_ab)) tagList(h4("Cell type fractions"), plotOutput("ct_ab_plot", height = "420px")))
+  })
+  output$ct_heat <- renderPlot({
+    req(input$ct_c)
+    k <- strsplit(input$ct_c, " | ", fixed = TRUE)[[1]]
+    genes <- if (input$ct_set == "ligands and receptors (lr_pairs)") unique(c(lr$ligand, lr$receptor)) else
+      pw_long$gene[pw_long$pathway == input$ct_set]
+    d <- ct_fc |> filter(gse == k[1], contrast == k[2], gene %in% genes)
+    validate(need(nrow(d) > 0, "None of these genes were tested in this dataset."))
+    lim <- max(1, quantile(abs(d$log2fc), .95, na.rm = TRUE))
+    ggplot(d, aes(cell_type_model, gene, fill = log2fc)) + geom_tile(colour = "white") +
+      geom_text(aes(label = ifelse(!is.na(padj) & padj < input$ct_fdr, "*", "")), size = 5, vjust = .75) +
+      scale_fill_gradient2(low = "#2166ac", mid = "#f7f7f7", high = "#b2182b", limits = c(-lim, lim), oob = scales::squish,
+                           name = "log2FC") +
+      labs(x = NULL, y = NULL) + theme_minimal(base_size = 12) + theme(panel.grid = element_blank())
+  })
+  output$ct_ab_plot <- renderPlot({
+    ggplot(ct_ab, aes(timepoint, fraction)) + geom_boxplot(outlier.shape = NA, fill = "grey92") +
+      geom_point(position = position_jitter(width = .12, height = 0), size = 1.4, alpha = .7) +
+      facet_wrap(~ cell_type_model, scales = "free_y", nrow = 2) + labs(x = NULL, y = "fraction of cells") +
+      theme_minimal(base_size = 12) + theme(axis.text.x = element_text(angle = 35, hjust = 1))
   })
 
   # ---------------- pathways
