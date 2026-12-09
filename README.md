@@ -6,7 +6,7 @@ Diseases covered: psoriasis, generalized pustular psoriasis, atopic dermatitis a
 
 ## Run
 
-Online: on Posit Connect Cloud, linked in the repository's About section (link added once published; deployed from `app.R` + `manifest.json` at the repository root).
+**Live app:** https://01a25bb1-9194-8671-5d0c-260b7de46725.share.connect.posit.cloud/ (Posit Connect Cloud, redeployed on every push to `main` from `app.R` + `manifest.json` at the repository root; the first load may take a minute).
 
 ```r
 install.packages(c("shiny", "bslib", "dplyr", "tidyr", "ggplot2", "DT", "scales"))
