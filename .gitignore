@@ -1,0 +1,5 @@
+data/geo_cache/
+.Rhistory
+.RData
+.Rproj.user/
+__pycache__/

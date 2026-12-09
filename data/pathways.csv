@@ -1,0 +1,12 @@
+pathway,genes,description
+IL-17 response (KC),DEFB4A;S100A7;S100A8;S100A9;S100A12;LCN2;CAMP;CXCL1;CXCL8;CCL20;IL36G;IL36A;IL19;IL17C;KRT16;KRT17;SERPINB3;GJB2,keratinocyte genes induced by IL-17A/F (+TNF)
+IL-23/Th17 axis,IL23A;IL12B;IL23R;IL17A;IL17F;IL22,upstream cytokines of the psoriasis loop
+Th1 / IFN,IFNG;STAT1;CXCL9;CXCL10;MX1;OAS1;OAS2;OAS3;LTA,type 1 and interferon response
+TNF / inflammatory DC,TNF;NOS2;CD83;IL1B;LAMP3;ITGAX,TNF/iNOS-producing dendritic cells
+Th2,IL13;IL4R;IL31;CCL17;CCL18;CCL22;CCL26,type 2 cytokines and chemokines
+Barrier / differentiation,FLG;LOR;CLDN1;ELOVL3;CCL27;KRT15,epidermal barrier and homeostatic genes (expected to rise)
+Proliferation,MKI67;KRT16;DSC2,epidermal hyperplasia
+Neutrophil recruitment,CXCL1;CXCL8;CSF3R;MPO;CXCR2,chemokines and neutrophil markers
+IL-36 / IL-1 innate,IL36G;IL36A;IL1A;IL1B,keratinocyte innate amplifiers
+Cytotoxic T/NK,GZMA;GZMB;NKG7;GNLY;KLRB1,cytotoxic effector genes
+T-cell activation,CD3E;CD3D;CD3G;ICOS;CTLA4;IL7R;IL15,T-cell presence and activation

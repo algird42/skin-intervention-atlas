@@ -1,0 +1,19 @@
+intervention_id,drug,drug_class,direct_target_genes,blocks,diseases,status,model_perturbation,model_fields
+ixekizumab,Ixekizumab,anti-IL-17A mAb,IL17A,IL-17A ligand (IL-17A/A and A/F),psoriasis,approved,block:IL17A-IL17RA,IL17
+secukinumab,Secukinumab,anti-IL-17A mAb,IL17A,IL-17A ligand,psoriasis,approved,block:IL17A-IL17RA,IL17
+brodalumab,Brodalumab,anti-IL-17RA mAb,IL17RA,"IL-17RA receptor (IL-17A, F, C, E signalling)",psoriasis,approved,"block:IL17A-IL17RA (+ IL17C/F, proposed)",IL17
+bimekizumab,Bimekizumab,anti-IL-17A/F mAb,IL17A;IL17F,IL-17A and IL-17F ligands,psoriasis,approved,"block:IL17A-IL17RA (+ IL17F, proposed)",IL17
+guselkumab,Guselkumab,anti-IL-23 p19 mAb,IL23A,IL-23 (p19) ligand,psoriasis,approved,block:IL23A-IL23R,IL23
+risankizumab,Risankizumab (BI 655066),anti-IL-23 p19 mAb,IL23A,IL-23 (p19) ligand,psoriasis,approved,block:IL23A-IL23R,IL23
+etanercept,Etanercept,TNF decoy receptor (TNFR2-Fc),TNF;LTA,soluble TNF and LT-alpha,psoriasis,approved,block:TNF-TNFRSF1A,TNF
+cyclosporine,Cyclosporine A,calcineurin inhibitor,PPP3CA;PPIA,NFAT-dependent T-cell cytokine transcription,psoriasis,approved,"proposed: scale T-cell (TH17,T) cytokine output",IL17;IL22;IFNG;TNF
+tofacitinib,Tofacitinib,JAK1/3 (>JAK2) inhibitor,JAK1;JAK3;JAK2,"STAT signalling downstream of IL-23, IL-22, IFN-g, IL-2/7/15 etc.",psoriasis,investigational in psoriasis,"proposed: partial block of receptor signalling IL23,IL22,IFNG,IL13",IL23;IL22;IFNG;IL13
+deucravacitinib,Deucravacitinib,allosteric TYK2 inhibitor,TYK2,"IL-23, IL-12 and type I IFN receptor signalling",psoriasis,approved,"proposed: block:IL23A-IL23R (+ IL-12, type I IFN)",IL23
+spesolimab,Spesolimab,anti-IL-36R mAb,IL1RL2,IL-36 alpha/beta/gamma receptor,generalized pustular psoriasis,approved,proposed: block:IL36G-IL1RL2,
+dupilumab,Dupilumab,anti-IL-4Ralpha mAb,IL4R,IL-4 and IL-13 signalling (type I and II receptors),atopic dermatitis,approved,proposed: block:IL13-IL4R / IL4-IL4R,IL13
+tralokinumab,Tralokinumab,anti-IL-13 mAb,IL13,IL-13 ligand,atopic dermatitis,approved,proposed: block:IL13-IL13RA1,IL13
+abrocitinib,Abrocitinib,JAK1 inhibitor,JAK1,"STAT signalling downstream of IL-4/13, IL-22, IL-31, IFN-g",atopic dermatitis,approved,"proposed: partial block of IL13,IL22,IFNG receptor signalling",IL13;IL22;IFNG
+fezakinumab,Fezakinumab,anti-IL-22 mAb,IL22,IL-22 ligand,atopic dermatitis,investigational,proposed: block:IL22-IL22RA1,IL22
+nemolizumab,Nemolizumab,anti-IL-31RA mAb,IL31RA,IL-31 receptor,prurigo nodularis; atopic dermatitis,approved,proposed: block:IL31-IL31RA,
+uvb_or_etanercept_resolved,NB-UVB or etanercept (clinically resolved lesions),phototherapy / anti-TNF,,"resolution state, not a single target",psoriasis,approved,reference for residual TRM after any therapy,IL17;IL22
+il17_tnf_in_vitro,"Recombinant IL-17A + TNF (in vitro, keratinocytes)",cytokine stimulation (gain of function),IL17A;TNF,"adds ligand, opposite sign of blockade",mechanistic,experimental,inverse of block:IL17A-IL17RA / TNF-TNFRSF1A,IL17;TNF
