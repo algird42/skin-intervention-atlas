@@ -23,6 +23,9 @@ opt <- function(f) if (file.exists(file.path(data_dir, f))) rd(f) else NULL
 sc_lr <- opt("scrna_lr_expression.csv")      # per cell type x timepoint expression of ligands/receptors (scRNA)
 ct_fc <- opt("celltype_log2fc.csv")          # pseudobulk log2FC per cell type
 ct_ab <- opt("celltype_abundance.csv")       # cell type fractions per patient x timepoint
+stim <- opt("stimulation_log2fc.csv")        # in vitro cytokine stimulation of keratinocytes / fibroblasts
+stim_st <- opt("stimulation_studies.csv")
+if (!is.null(stim)) stim <- stim |> mutate(cond = trimws(paste(stimulus, ifelse(is.na(time), "", time))))
 pa <- opt("pathway_activity.csv")            # CytoSig / PROGENy activity per contrast (scripts/pathway_activity.R)
 if (!is.null(pa)) pa <- pa |> mutate(label = sub("_vs_baseline|_vs_day0", "", contrast),
                                      wk = suppressWarnings(as.numeric(sub(".*(wk|day)([0-9]+).*", "\\2", label))) /
@@ -79,7 +82,7 @@ ui <- page_navbar(
     helpText("Applies to all tabs. Tab-specific options are in the panel inside each tab.")),
   nav_panel("Genes",
     layout_sidebar(
-      side(selectInput("g_mode", "Values", c("Literature: direction by time" = "lit", "GEO: paired log2FC" = "geo")),
+      sidebar = side(selectInput("g_mode", "Values", c("Literature: direction by time" = "lit", "GEO: paired log2FC" = "geo")),
            selectInput("gene_set", "Gene set", c("all genes", pathways$pathway), "IL-17 response (KC)"),
            conditionalPanel("input.g_mode == 'lit'",
              selectInput("cellf", "Cell type", c("all", CELL_POS$cell, "tissue"), "all"),
@@ -90,7 +93,7 @@ ui <- page_navbar(
     navset_card_underline(
       nav_panel("From literature",
         layout_sidebar(
-          side(selectInput("iv_cci", "Intervention", iv_choices, "ixekizumab"),
+          sidebar = side(selectInput("iv_cci", "Intervention", iv_choices, "ixekizumab"),
                checkboxInput("hide_nd", "Hide pairs with no data", TRUE),
                uiOutput("iv_info"),
                helpText("Edge = ligand-receptor pair, sender to receiver. Colour = observed change of ligand (in sender) and",
@@ -103,7 +106,7 @@ ui <- page_navbar(
     navset_card_underline(
       nav_panel("Activity (CytoSig / PROGENy)",
         layout_sidebar(
-          side(radioButtons("pa_res", "Signatures", c("Cytokine response (CytoSig)" = "CytoSig", "Signalling pathways (PROGENy)" = "PROGENy")),
+          sidebar = side(radioButtons("pa_res", "Signatures", c("Cytokine response (CytoSig)" = "CytoSig", "Signalling pathways (PROGENy)" = "PROGENy")),
                radioButtons("pa_level", "Level", c("Whole biopsy (GEO)" = "bulk", "Cell types (scRNA)" = "celltype")),
                uiOutput("pa_src_ui"),
                conditionalPanel("input.pa_level == 'bulk'", checkboxInput("pa_biopsy", "Whole biopsies only (hide sorted T cells)", TRUE)),
@@ -114,10 +117,11 @@ ui <- page_navbar(
           conditionalPanel("input.pa_level == 'bulk'", card(card_header("Over time"), plotOutput("pa_line", height = "380px"))))),
       nav_panel("Literature vote",
         layout_sidebar(
-          side(checkboxInput("by_time", "Split by time", FALSE),
+          sidebar = side(checkboxInput("by_time", "Split by time", FALSE),
                helpText("Score = mean direction (-1..+1) of the pathway genes reported in the literature; number = genes with data.",
                         "Coarse: use it only for drugs without transcriptome data.")),
           card(plotOutput("pw_heat", height = "520px")), DTOutput("pw_tab"))))),
+  nav_panel("Stimulation (in vitro)", uiOutput("stim_ui")),
   nav_panel("Volcano (GEO)", uiOutput("geo_ui")),
   nav_panel("Sources",
     card(card_header("Interventions"), DTOutput("iv_tab")),
@@ -370,6 +374,69 @@ server <- function(input, output, session) {
       geom_point(position = position_jitter(width = .12, height = 0), size = 1.4, alpha = .7) +
       facet_wrap(~ cell_type_model, scales = "free_y", nrow = 2) + labs(x = NULL, y = "fraction of cells") +
       theme_minimal(base_size = 12) + theme(axis.text.x = element_text(angle = 35, hjust = 1))
+  })
+
+  # ---------------- in vitro stimulation (separate from patient data)
+  output$stim_ui <- renderUI({
+    if (is.null(stim)) return(no_file("stimulation_log2fc.csv", "scripts/geo_stimulation.R"))
+    drug_c <- if (!is.null(geo)) unique(paste(geo$intervention_id, geo$contrast, sep = " | ")) else character(0)
+    tagList(
+      div(class = "alert alert-warning", "Cultured cells stimulated with cytokines (gain of function). Not patient skin:",
+          "use it to see which genes a cytokine drives, and as the mirror image of a blocking drug."),
+      navset_card_underline(
+        nav_panel("Responses",
+          layout_sidebar(
+            sidebar = side(selectizeInput("st_cell", "Cell type", sort(unique(stim$cell_type_model)), multiple = TRUE),
+                 selectizeInput("st_cond", "Stimulus / time", sort(unique(stim$cond)), multiple = TRUE),
+                 selectInput("st_set", "Genes", c(pathways$pathway, "ligands and receptors (lr_pairs)"), "IL-17 response (KC)")),
+            plotOutput("st_heat", height = "620px"))),
+        nav_panel("Drug vs stimulation",
+          layout_sidebar(
+            sidebar = side(selectInput("st_x", "Stimulation (x)", sort(unique(paste(stim$gse, stim$cell_type_model, stim$cond, sep = " | ")))),
+                 selectInput("st_y", "Patients after treatment (y)", drug_c),
+                 radioButtons("st_genes", "Genes", c("responsive to the stimulus (|log2FC| > 1, FDR < 0.05)" = "resp", "all" = "all")),
+                 helpText("If the drug blocks the stimulus, its responsive genes should fall: points in the lower right",
+                          "and upper left, negative correlation.")),
+            plotOutput("st_scatter", height = "560px"))),
+        nav_panel("Studies", DTOutput("st_studies"))))
+  })
+  output$st_heat <- renderPlot({
+    d <- stim
+    if (length(input$st_cell)) d <- filter(d, cell_type_model %in% input$st_cell)
+    if (length(input$st_cond)) d <- filter(d, cond %in% input$st_cond)
+    genes <- if (input$st_set == "ligands and receptors (lr_pairs)") unique(c(lr$ligand, lr$receptor)) else pw_long$gene[pw_long$pathway == input$st_set]
+    d <- d |> filter(gene %in% genes) |> group_by(gene, cell_type_model, cond, gse) |>
+      summarise(log2fc = mean(log2fc), padj = min(padj), .groups = "drop") |> mutate(col = paste(cond, gse, sep = "\n"))
+    validate(need(nrow(d) > 0, "No genes for this selection."))
+    lim <- min(6, max(1, quantile(abs(d$log2fc), .95, na.rm = TRUE)))
+    ggplot(d, aes(col, gene, fill = log2fc)) + geom_tile(colour = "white") +
+      geom_text(aes(label = ifelse(!is.na(padj) & padj < .05, "*", "")), vjust = .75) +
+      scale_fill_gradient2(low = "#2166ac", mid = "#f7f7f7", high = "#b2182b", limits = c(-lim, lim), oob = scales::squish,
+                           name = "log2FC\n(stimulated vs\ncontrol)") +
+      facet_grid(. ~ cell_type_model, scales = "free_x", space = "free_x") + labs(x = NULL, y = NULL) + theme_minimal(base_size = 12) +
+      theme(axis.text.x = element_text(angle = 40, hjust = 1, size = 9), panel.grid = element_blank(), strip.text = element_text(face = "bold"))
+  })
+  output$st_scatter <- renderPlot({
+    req(input$st_x, input$st_y)
+    kx <- strsplit(input$st_x, " | ", fixed = TRUE)[[1]]; ky <- strsplit(input$st_y, " | ", fixed = TRUE)[[1]]
+    x <- stim |> filter(gse == kx[1], cell_type_model == kx[2], cond == kx[3]) |> group_by(gene) |>
+      summarise(x = mean(log2fc), xq = min(padj), .groups = "drop")
+    y <- geo |> filter(intervention_id == ky[1], contrast == ky[2]) |> group_by(gene) |> summarise(y = mean(log2fc), .groups = "drop")
+    d <- inner_join(x, y, by = "gene")
+    if (input$st_genes == "resp") d <- filter(d, abs(x) > 1, xq < .05)
+    validate(need(nrow(d) >= 5, "Too few shared genes for this pair."))
+    r <- suppressWarnings(cor.test(d$x, d$y, method = "spearman"))
+    lab <- d |> arrange(desc(abs(x) + abs(y))) |> head(20)
+    ggplot(d, aes(x, y)) + geom_hline(yintercept = 0, colour = "grey60") + geom_vline(xintercept = 0, colour = "grey60") +
+      geom_point(alpha = .45, size = 1.4, colour = "#2c3e50") + geom_smooth(method = "lm", se = FALSE, colour = "#b2182b", formula = y ~ x) +
+      geom_text(data = lab, aes(label = gene), size = 3, vjust = -0.6, check_overlap = TRUE) +
+      labs(x = paste("log2FC after", kx[3], "in", kx[2], "(in vitro)"), y = paste("log2FC after", ky[1], ky[2], "(patients)"),
+           subtitle = sprintf("Spearman rho = %.2f, p = %.2g, n = %d genes", r$estimate, r$p.value, nrow(d))) +
+      theme_minimal(base_size = 13)
+  })
+  output$st_studies <- renderDT({
+    validate(need(!is.null(stim_st), "No data/stimulation_studies.csv."))
+    datatable(stim_st, rownames = FALSE, options = list(pageLength = 15, scrollX = TRUE))
   })
 
   # ---------------- pathway activity
