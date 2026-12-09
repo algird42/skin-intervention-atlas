@@ -26,7 +26,11 @@ shiny::runApp("app")      # из корня репозитория
 | `intervention_effects.json` | То же во вложенной структуре (`skinsignal.intervention_effects/v1`). |
 | `lr_pairs.csv` | Курированные пары лиганд–рецептор кожи: клетки-отправители и получатели, путь. |
 | `pathways.csv` | Наборы генов сигнальных путей. |
-| `geo_log2fc.csv` | Появится после запуска `scripts/geo_log2fc.R`: парные log2FC (очаг после / до). |
+| `geo_log2fc.csv` | Парные log2FC (очаг после / до) по GEO: микрочипы из `scripts/geo_log2fc.R` и RNA-seq GSE171012 (секукинумаб) из `scripts/geo_rnaseq.R`; у GSE171012 в `contrast` указан компартмент (`biopsy`, `CD8`, `Teff`, `Treg`). |
+| `geo_samples.csv` | Разбор аннотации образцов GEO: пациент, очаг, срок, исключён ли образец. |
+| `celltype_log2fc.csv` | scRNA-seq GSE228421 (рисанкизумаб): парный псевдобалк по типам клеток модели (`cell_type_model`), `day3_vs_day0` и `day14_vs_day0`, только очаг. |
+| `scrna_lr_expression.csv` | GSE228421: средняя log-нормированная экспрессия и % экспрессирующих клеток для генов лигандов и рецепторов из `lr_pairs.csv`, по типу клетки и сроку (`LS_day0`, `LS_day3`, `LS_day14`, `NL_day0`). |
+| `celltype_abundance.csv` | GSE228421: число и доля клеток каждого типа на пациента и срок. |
 
 Источником правды служит `curation/build.py`: записи правятся там, а потом пересобираются командой `python curation/build.py data`.
 
@@ -40,6 +44,18 @@ Rscript scripts/geo_log2fc.R inspect   # проверить разбор анн�
 Rscript scripts/geo_log2fc.R           # посчитать log2FC
 ```
 Наборы данных: GSE31652 (иксекизумаб), GSE53552 (бродалумаб), GSE51440 (гуселькумаб), GSE11903 (этанерцепт). Модель для каждого: limma `~ patient + time`, только очаг, только активная группа.
+
+RNA-seq GSE171012 (секукинумаб 300 мг; биопсия и отсортированные T-клетки CD8, Teff, Treg; недели 0, 2, 4, 12):
+```bash
+Rscript scripts/geo_rnaseq.R           # limma-voom ~ patient + time по каждому компартменту
+```
+
+scRNA-seq GSE228421 (рисанкизумаб, дни 0, 3, 14; Francis 2024). В GEO лежат только сырые матрицы 10x без аннотации клеток, поэтому скрипт сам отбирает клетки, кластеризует и размечает их по маркерам (архив 2,6 ГБ, пик памяти около 5 ГБ):
+```bash
+conda create -n scrna python=3.11 && conda run -n scrna pip install scanpy harmonypy leidenalg igraph scikit-misc "pynndescent<0.6"
+conda run -n scrna python -I scripts/scrna_pseudobulk.py   # клетки, типы, псевдобалк, LR-экспрессия, численность
+Rscript scripts/scrna_pseudobulk_de.R                       # edgeR ~ patient + time по каждому типу клеток
+```
 
 ## Что видно в данных (кратко)
 
