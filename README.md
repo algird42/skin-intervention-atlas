@@ -25,7 +25,7 @@ The left sidebar holds the shared settings (disease, interventions, cell-type fi
 | **Volcano (GEO)** | Volcano plots per dataset and contrast. |
 | **Sources** | Interventions and studies with links. |
 
-After changing the app's package dependencies, regenerate `manifest.json` from the repository root with `rsconnect::writeManifest(appPrimaryDoc = "app.R", appFiles = c("app.R", list.files("app", recursive = TRUE, full.names = TRUE), list.files("data", pattern = "\\\\.(csv|json)$", full.names = TRUE)))`. `deploy/huggingface/` holds a Docker Space alternative (Hugging Face now requires PRO for Docker Spaces).
+After changing the app's package dependencies, regenerate `manifest.json` from the repository root with `rsconnect::writeManifest(appPrimaryDoc = "app.R", appFiles = c("app.R", list.files("app", recursive = TRUE, full.names = TRUE), list.files("data", pattern = "\\.(csv|json)$", full.names = TRUE)))`. `deploy/huggingface/` holds a Docker Space alternative (Hugging Face now requires PRO for Docker Spaces).
 
 ## Data (`data/`)
 
