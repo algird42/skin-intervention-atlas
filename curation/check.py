@@ -26,6 +26,7 @@ for name, rows, key in [("interventions", iv, "intervention_id"), ("studies", st
     check(not dup, f"{name}: duplicated {key}: {dup}")
     check(all(r[key] for r in rows), f"{name}: empty {key}")
 iv_ids, st_ids = {r["intervention_id"] for r in iv}, {r["study_id"] for r in st}
+lr_ids = {r["lr_id"] for r in lr}
 for r in ef:
     e = r["effect_id"]
     check(r["intervention_id"] in iv_ids, f"{e}: unknown intervention_id {r['intervention_id']}")
@@ -35,6 +36,8 @@ for r in ef:
     bad = set(r["cell_type_model"].split(";")) - CELLS
     check(not bad, f"{e}: unknown cell_type_model {bad}")
     check(r["feature"].strip() != "", f"{e}: empty feature")
+    for m in filter(None, r["model_lr"].split(";")):
+        check(m.split(" ")[0] in lr_ids, f"{e}: model_lr {m!r} not in lr_pairs.csv")
 
 
 for r in st:
