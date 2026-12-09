@@ -3,7 +3,7 @@
 #   Rscript scripts/geo_log2fc.R inspect   # print the sample annotation of every dataset, to check the parsing rules below
 #   Rscript scripts/geo_log2fc.R           # compute and write data/geo_log2fc.csv + data/geo_samples.csv
 #
-# Needs: BiocManager::install(c("GEOquery", "limma")); install.packages(c("dplyr"))
+# Needs: BiocManager::install(c("GEOquery", "limma", "org.Hs.eg.db" [optional, symbol aliases])); install.packages(c("dplyr"))
 # Model per dataset: expression ~ patient + time (paired, limma, lesional samples of the drug arm only).
 suppressPackageStartupMessages({
   library(GEOquery)
@@ -17,25 +17,34 @@ cache <- file.path("data", "geo_cache")
 dir.create(cache, showWarnings = FALSE, recursive = TRUE)
 
 # Parsing rules work on one text string per sample (title + source + all characteristics).
-# 'patient' is a regex with one capture group; 'time' maps regex -> label; 'drop' removes samples (placebo arm, other drugs).
+# 'patient' is a regex with one capture group; 'time' maps regex -> label (first match wins); 'drop' removes samples
+# (placebo arm, other drugs); optional 'tissue' forces the tissue label when the series does not annotate it.
+# Rules were checked against the GEO annotation with `Rscript scripts/geo_log2fc.R inspect` (2026-12-09).
 CONFIG <- list(
+  # Krueger 2012 (JACI), LY2439821 = ixekizumab. Only the 150 mg and placebo arms are deposited. Repeat biopsies
+  # from the same lesion (no tissue field in GEO, so tissue is forced to LS). Weeks 0 and 2; week 6 not deposited.
   list(gse = "GSE31652", intervention = "ixekizumab",
-       patient = "(?i)(?:patient|subject|donor)[^A-Za-z0-9]*([A-Za-z0-9_-]+)",
-       time = c("(?i)baseline|week ?0\\b|wk ?0\\b|day ?0\\b" = "baseline", "(?i)week ?2\\b|wk ?2\\b|day ?1[45]\\b" = "wk2"),
-       drop = "(?i)placebo"),
+       patient = "(?i)patient: *([0-9]+)",
+       time = c("(?i)week ?0\\b" = "baseline", "(?i)week ?2\\b" = "wk2"),
+       drop = "(?i)placebo", tissue = "LS"),
+  # Russell 2014 (J Immunol). Active doses 140/350/700 mg are pooled (one brodalumab arm); placebo dropped.
+  # Pre-dose biopsy has no treatment label, so placebo patients fall out at the pairing step. day 8/15/43 -> wk1/2/6.
   list(gse = "GSE53552", intervention = "brodalumab",
-       patient = "(?i)(?:patient|subject|donor)[^A-Za-z0-9]*([A-Za-z0-9_-]+)",
-       time = c("(?i)baseline|day ?1\\b|week ?0\\b" = "baseline", "(?i)week ?1\\b|day ?8\\b|day ?15\\b" = "wk1-2",
-                "(?i)week ?2\\b" = "wk2", "(?i)week ?6\\b|day ?43\\b" = "wk6"),
+       patient = "(?i)patient: *([A-Za-z0-9]+)",
+       time = c("(?i)pre-dose" = "baseline", "(?i)day ?8\\b" = "wk1", "(?i)day ?15\\b" = "wk2", "(?i)day ?43\\b" = "wk6"),
        drop = "(?i)placebo"),
+  # Sofen 2014 (JACI), phase 1 single dose. CAVEAT: the deposited annotation does not give the arm (dose / placebo),
+  # so placebo patients cannot be removed; the contrasts are a mix of guselkumab doses and a few placebo patients.
   list(gse = "GSE51440", intervention = "guselkumab",
-       patient = "(?i)(?:patient|subject|donor)[^A-Za-z0-9]*([A-Za-z0-9_-]+)",
-       time = c("(?i)week ?0\\b|baseline" = "baseline", "(?i)week ?1\\b" = "wk1", "(?i)week ?12\\b" = "wk12"),
+       patient = "(?i)subject: *([0-9-]+)",
+       time = c("(?i)baseline" = "baseline", "(?i)week ?1\\b" = "wk1", "(?i)week ?12\\b" = "wk12"),
        drop = "(?i)placebo"),
+  # Zaba 2009 (JID), etanercept 50 mg twice weekly, open label (no placebo arm). Responders and
+  # non-responders are both kept (treatment effect across all treated patients).
   list(gse = "GSE11903", intervention = "etanercept",
-       patient = "(?i)(?:patient|subject|donor)[^A-Za-z0-9]*([A-Za-z0-9_-]+)",
-       time = c("(?i)baseline|week ?0\\b" = "baseline", "(?i)week ?1\\b" = "wk1", "(?i)week ?2\\b" = "wk2",
-                "(?i)week ?4\\b" = "wk4", "(?i)week ?12\\b" = "wk12"),
+       patient = "(?i)patient: *([A-Za-z0-9]+)",
+       time = c("(?i)time ?:? ?0\\b" = "baseline", "(?i)wk1\\b" = "wk1", "(?i)wk2\\b" = "wk2",
+                "(?i)wk4\\b" = "wk4", "(?i)wk12\\b" = "wk12"),
        drop = "(?i)placebo")
 )
 
@@ -55,19 +64,27 @@ symbol_col <- function(fd) {
   if (!length(c)) stop("no gene symbol column in platform annotation: ", paste(names(fd), collapse = ", "))
   s <- as.character(fd[[c[1]]])
   if (c[1] == "gene_assignment") s <- vapply(strsplit(s, " // "), function(x) if (length(x) > 1) x[2] else NA_character_, "")
-  trimws(sub(" ///.*", "", s))
+  s <- trimws(sub(" ///.*", "", s))
+  # older platform annotations use retired symbols (IL8, DEFB4, ...): map to current HGNC symbols when possible
+  if (requireNamespace("org.Hs.eg.db", quietly = TRUE)) {
+    u <- unique(s[!is.na(s) & s != ""])
+    cur <- suppressMessages(limma::alias2SymbolTable(u, species = "Hs"))
+    s <- ifelse(is.na(s) | s == "", s, coalesce(cur[match(s, u)], s))
+  }
+  s
 }
 
 res <- list(); smp <- list()
 for (cf in CONFIG) {
   message("== ", cf$gse, " (", cf$intervention, ")")
-  es <- getGEO(cf$gse, GSEMatrix = TRUE, destdir = cache)[[1]]
+  es <- getGEO(cf$gse, GSEMatrix = TRUE, returnType = "ExpressionSet", destdir = cache)[[1]]
   pd <- pData(es); txt <- sample_text(pd)
   ann <- data.frame(gse = cf$gse, intervention_id = cf$intervention, gsm = rownames(pd),
                     patient = sub(".*", "", txt), tissue = tissue_of(txt), time = time_of(txt, cf$time),
                     dropped = grepl(cf$drop, txt, perl = TRUE), text = txt, stringsAsFactors = FALSE)
   m <- regmatches(txt, regexec(cf$patient, txt, perl = TRUE))
   ann$patient <- vapply(m, function(x) if (length(x) > 1) x[2] else NA_character_, "")
+  if (!is.null(cf$tissue)) ann$tissue <- cf$tissue
   smp[[cf$gse]] <- ann
   if (mode == "inspect") {
     print(table(tissue = ann$tissue, time = ann$time, dropped = ann$dropped, useNA = "ifany"))
@@ -90,11 +107,11 @@ for (cf in CONFIG) {
     tt <- topTable(fit, coef = tc, number = Inf, sort.by = "none")
     d <- data.frame(gse = cf$gse, intervention_id = cf$intervention, contrast = paste0(sub("^time", "", tc), "_vs_baseline"),
                     gene = sym, log2fc = tt$logFC, ave_expr = tt$AveExpr, pval = tt$P.Value, padj = tt$adj.P.Val,
-                    n_patients = length(ok_pat))
+                    n_patients = n_distinct(a$patient[a$time == sub("^time", "", tc)]))
     d <- d[!is.na(d$gene) & d$gene != "", ]
     d <- d |> group_by(gene) |> slice_max(ave_expr, n = 1, with_ties = FALSE) |> ungroup()   # one probe per gene
     res[[paste(cf$gse, tc)]] <- d
-    message(sprintf("   %s: %d genes, %d paired patients, %d at FDR<0.05", tc, nrow(d), length(ok_pat), sum(d$padj < .05)))
+    message(sprintf("   %s: %d genes, %d paired patients, %d at FDR<0.05", tc, nrow(d), d$n_patients[1], sum(d$padj < .05)))
   }
 }
 write.csv(bind_rows(smp) |> select(-text), file.path("data", "geo_samples.csv"), row.names = FALSE)
