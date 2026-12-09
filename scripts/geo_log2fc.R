@@ -114,9 +114,12 @@ for (cf in CONFIG) {
     message(sprintf("   %s: %d genes, %d paired patients, %d at FDR<0.05", tc, nrow(d), d$n_patients[1], sum(d$padj < .05)))
   }
 }
-write.csv(bind_rows(smp) |> select(-text), file.path("data", "geo_samples.csv"), row.names = FALSE)
+# rows of datasets not in CONFIG (e.g. RNA-seq series from scripts/geo_rnaseq.R) are kept
+keep_other <- function(f) if (file.exists(f)) { o <- read.csv(f, check.names = FALSE); o[!o$gse %in% sapply(CONFIG, `[[`, "gse"), ] }
+write.csv(bind_rows(bind_rows(smp) |> select(-text), keep_other(file.path("data", "geo_samples.csv"))),
+          file.path("data", "geo_samples.csv"), row.names = FALSE)
 if (mode != "inspect" && length(res)) {
   out <- bind_rows(res) |> select(-ave_expr) |> mutate(across(c(log2fc, pval, padj), ~ signif(.x, 4)))
-  write.csv(out, file.path("data", "geo_log2fc.csv"), row.names = FALSE)
+  write.csv(bind_rows(out, keep_other(file.path("data", "geo_log2fc.csv"))), file.path("data", "geo_log2fc.csv"), row.names = FALSE)
   message("wrote data/geo_log2fc.csv: ", nrow(out), " rows")
 }
