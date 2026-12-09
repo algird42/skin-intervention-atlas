@@ -1,8 +1,13 @@
 # Skin Intervention Atlas
 
-A reference database and R Shiny app showing **what actually changes in human skin under treatment**. It covers which cytokines, ligands, receptors and genes go up or down, in which cell types, and how cell-cell communication (CCI) and signalling pathways change. Everything comes from published before/after biopsy studies and public GEO datasets, not from a model. That makes it a ground truth for checking the predictions of intervention models such as SkinSignal.
+A reference database and R Shiny app showing **what actually changes in human skin under treatment**. It covers which cytokines, ligands, receptors and genes go up or down, in which cell types, and how cell-cell communication (CCI) and signalling pathways change. Everything comes from published before/after biopsy studies and public GEO datasets, not from a model, so it can serve as an observed reference for checking intervention models such as SkinSignal. How strong that reference is depends on the row: see *Strength of evidence* below.
 
 Diseases covered: psoriasis, generalized pustular psoriasis, atopic dermatitis and prurigo nodularis. Interventions: anti-IL-17A/F/RA, anti-IL-23, anti-TNF, cyclosporine, JAK/TYK2 inhibitors, anti-IL-36R, dupilumab, tralokinumab, abrocitinib, fezakinumab and nemolizumab. A separate in vitro section covers cytokine stimulation of keratinocytes and fibroblasts.
+
+## Strength of evidence
+
+- **Curated literature table** (`effects.csv`, 251 rows from 21 studies). In 108 rows the cell type was measured in the study itself (scRNA-seq, IHC, sorted cells). In the other 143 rows the biopsy was bulk, and the cell type is inferred from the gene's known source in skin. Of the 21 studies, 7 were read in full text, 13 from the abstract only and 1 from a secondary citation (`source_read` in `studies.csv`). For a cell-type-level check of a model, use only `cell_assignment = measured` (the app's *Only cell types measured in the study* filter).
+- **GEO re-analyses** (`geo_log2fc.csv`, `celltype_log2fc.csv`, `stimulation_log2fc.csv`) give gene-level paired statistics computed here from raw public data. Cohorts are small (5–20 patients), so read them as directions and effect sizes rather than relying on FDR alone.
 
 ## Run
 
@@ -46,7 +51,7 @@ After changing the app's package dependencies, regenerate `manifest.json` from t
 | `stimulation_studies.csv` | Stimulation sources: cells, stimuli, doses, times, replicates, platform. |
 | `pathway_activity.csv` | CytoSig and PROGENy activity for every contrast (bulk, cell type, stimulation). |
 
-The curated literature records live in `curation/build.py`. Edit them there, then rebuild with `python curation/build.py data`.
+The curated literature records live in `curation/build.py`. Edit them there, then rebuild with `python curation/build.py data` and check with `python curation/check.py data`. CI (`.github/workflows/check-data.yml`) rebuilds the tables on every push, fails if the committed files differ from the rebuild, and checks ids, cross-references and cell-type codes.
 
 ## Recomputing from GEO
 
