@@ -6,6 +6,8 @@ Diseases covered: psoriasis, generalized pustular psoriasis, atopic dermatitis a
 
 ## Run
 
+Online: see the Hugging Face Space linked in the repository's About section (it may take a minute to wake up).
+
 ```r
 install.packages(c("shiny", "bslib", "dplyr", "tidyr", "ggplot2", "DT"))
 shiny::runApp("app")      # from the repository root
@@ -22,6 +24,8 @@ The left sidebar holds the shared settings (disease, interventions, cell-type fi
 | **Stimulation (in vitro)** | Responses of cultured keratinocytes and fibroblasts to IL-17A, TNF, IL-17A+TNF, IL-22, IFNG, IFNA, IL-4 and IL-13. *Drug vs stimulation* compares the genes a cytokine induces in vitro with what a drug does in patients. Kept separate from patient data. |
 | **Volcano (GEO)** | Volcano plots per dataset and contrast. |
 | **Sources** | Interventions and studies with links. |
+
+To deploy your own copy on Hugging Face Spaces, create a Docker Space and upload the two files from `deploy/huggingface/`.
 
 ## Data (`data/`)
 
